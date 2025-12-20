@@ -1,0 +1,8 @@
+services:
+  frontend:
+    networks:
+      - speech-net
+
+networks:
+  speech-net:
+    external: true
