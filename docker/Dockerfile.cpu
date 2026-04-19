@@ -74,8 +74,9 @@ RUN mkdir -p /cache /voices /data/long_text_jobs /opt/baked-models
 # ----------------------------------------------------------------------------
 ARG BAKE_CHATTERBOX_MODEL=true
 
-RUN --mount=type=cache,target=/var/cache/hf,id=hf-chatterbox,sharing=locked \
-    --mount=type=secret,id=hf_token,required=false \
+# Download direkt in /opt/baked-models (kein BuildKit-Cache, damit das Image
+# nur das aktuelle Modell enthält und nicht Cache-Rückstände anderer Builds).
+RUN --mount=type=secret,id=hf_token,required=false \
     /bin/bash -c 'set -euo pipefail; \
         if [ "${BAKE_CHATTERBOX_MODEL}" != "true" ]; then \
             echo "[chatterbox-build] BAKE_CHATTERBOX_MODEL=false → skipping model bake"; \
@@ -85,11 +86,11 @@ RUN --mount=type=cache,target=/var/cache/hf,id=hf-chatterbox,sharing=locked \
             export HF_TOKEN="$(cat /run/secrets/hf_token)"; \
             echo "[chatterbox-build] using HF_TOKEN from build secret"; \
         fi; \
-        export HF_HOME=/var/cache/hf; \
+        export HF_HOME=/opt/baked-models; \
         echo "[chatterbox-build] downloading multilingual model into ${HF_HOME}"; \
-        python3 -c "from chatterbox.mtl_tts import ChatterboxMultilingualTTS; ChatterboxMultilingualTTS.from_pretrained(device=\"cpu\")"; \
-        echo "[chatterbox-build] copying model from cache to /opt/baked-models"; \
-        cp -a /var/cache/hf/. /opt/baked-models/; \
+        python3 -c "\
+import torch; _orig_load = torch.load; torch.load = lambda *a, **kw: _orig_load(*a, **{**kw, '"'"'map_location'"'"': '"'"'cpu'"'"'}); \
+from chatterbox.mtl_tts import ChatterboxMultilingualTTS; ChatterboxMultilingualTTS.from_pretrained(device=\"cpu\")"; \
         du -sh /opt/baked-models'
 
 # Set default environment variables (force CPU)
