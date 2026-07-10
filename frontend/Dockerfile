@@ -1,5 +1,5 @@
 # Stage 1: Build the React application
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 # Set working directory
 WORKDIR /app
@@ -7,8 +7,8 @@ WORKDIR /app
 # Copy package.json and lock files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm install
+# Install dependencies reproducibly from the committed package-lock.json
+RUN npm ci
 
 # Copy the rest of the application source code
 COPY . .
