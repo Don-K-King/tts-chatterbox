@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # Use Python 3.11 slim image as base
 FROM python:3.11-slim
 
@@ -42,7 +43,55 @@ COPY assets/default-voices/ ./assets/default-voices/
 COPY voice-sample.mp3 ./voice-sample.mp3
 
 # Create directories for model cache and voice library (separate from source code)
-RUN mkdir -p /cache /voices /data/long_text_jobs
+RUN mkdir -p /cache /voices /data/long_text_jobs /opt/baked-models
+
+# ----------------------------------------------------------------------------
+# Bake the Chatterbox TTS model into the image at /opt/baked-models
+# ----------------------------------------------------------------------------
+# WICHTIG: Die Voice-Samples in `assets/default-voices/` (it_pat.wav,
+# de_pat.wav, ...) sind Cloning-Referenzen — Eingabe-Audio für das TTS-
+# Modell. Sie sind NICHT die Engine selbst.
+#
+# Die eigentlichen TTS-Modell-Gewichte (das neuronale Netz, das die
+# Synthese macht) werden via `from_pretrained()` aus Hugging Face geladen
+# und sind mehrere GB gross. Wir baken sie hier ins Image, damit das
+# Zielsystem komplett ohne Internet auskommt (Air-Gap).
+#
+# Build-Args:
+#   BAKE_CHATTERBOX_MODEL=true   (Default) → Modell wird gebakened
+#   BAKE_CHATTERBOX_MODEL=false           → Modell wird NICHT gebakened.
+#                                            Nutzen Sie das, wenn Sie das
+#                                            Modell separat per Volume
+#                                            bereitstellen oder dem Container
+#                                            HF-Internet-Zugang geben.
+#
+# BuildKit cache mount: das Modell wird beim ersten Build von HF gezogen,
+# bei späteren Builds nutzt BuildKit den lokalen Cache wieder.
+#
+# Optional kann ein HF_TOKEN als Build-Secret übergeben werden, falls ein
+# Modell gated ist oder HF-Rate-Limits erreicht werden:
+#   docker build --secret id=hf_token,env=HF_TOKEN ...
+# ----------------------------------------------------------------------------
+ARG BAKE_CHATTERBOX_MODEL=true
+
+# Download direkt in /opt/baked-models (kein BuildKit-Cache, damit das Image
+# nur das aktuelle Modell enthält und nicht Cache-Rückstände anderer Builds).
+RUN --mount=type=secret,id=hf_token,required=false \
+    /bin/bash -c 'set -euo pipefail; \
+        if [ "${BAKE_CHATTERBOX_MODEL}" != "true" ]; then \
+            echo "[chatterbox-build] BAKE_CHATTERBOX_MODEL=false → skipping model bake"; \
+            exit 0; \
+        fi; \
+        if [ -s /run/secrets/hf_token ]; then \
+            export HF_TOKEN="$(cat /run/secrets/hf_token)"; \
+            echo "[chatterbox-build] using HF_TOKEN from build secret"; \
+        fi; \
+        export HF_HOME=/opt/baked-models; \
+        echo "[chatterbox-build] downloading multilingual model into ${HF_HOME}"; \
+        python3 -c "\
+import torch; _orig_load = torch.load; torch.load = lambda *a, **kw: _orig_load(*a, **{**kw, '"'"'map_location'"'"': '"'"'cpu'"'"'}); \
+from chatterbox.mtl_tts import ChatterboxMultilingualTTS; ChatterboxMultilingualTTS.from_pretrained(device=\"cpu\")"; \
+        du -sh /opt/baked-models'
 
 # Set default environment variables (force CPU)
 ENV PORT=4123
@@ -56,6 +105,11 @@ ENV DEVICE=cpu
 ENV MODEL_CACHE_DIR=/cache
 ENV VOICE_LIBRARY_DIR=/voices
 ENV HOST=0.0.0.0
+
+# Use the pre-baked HF cache and forbid runtime downloads (air-gap friendly)
+ENV HF_HOME=/opt/baked-models
+ENV HF_HUB_OFFLINE=1
+ENV TRANSFORMERS_OFFLINE=1
 
 # Long text TTS settings
 ENV LONG_TEXT_DATA_DIR=/data/long_text_jobs
