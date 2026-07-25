@@ -1,4 +1,17 @@
 services:
+  chatterbox-tts:
+    environment:
+      HF_HOME: /cache
+      HUGGINGFACE_HUB_CACHE: /cache/hub
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    networks:
+      speech-net:
+        aliases:
+          - chatterbox-tts
+          - chatterbox-tts-api
+          - chatterbox-tts-api-uv-gpu
+
   frontend:
     networks:
       - speech-net
