@@ -15,6 +15,7 @@ RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 STATE_DIR="/tmp/client-chatterbox-v3-validation-${RUN_ID}"
 mkdir -m 700 "${STATE_DIR}"
 touch "${STATE_DIR}/.client-chatterbox-v3-validation"
+chmod 600 "${STATE_DIR}/.client-chatterbox-v3-validation"
 
 python3 scripts/local_v3_service.py --state-dir "${STATE_DIR}" preflight
 # Build and tag the image exactly as reported by preflight before deploy.
