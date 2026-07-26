@@ -273,8 +273,12 @@ def resolve_voice_path_and_language(voice_name: Optional[str]) -> tuple[str, str
         resolved_name = voice_lib.resolve_voice_name(voice_name)
         fallback_language = CLIENT_MAPPER_FALLBACK_LANGUAGES.get(voice_name)
         if resolved_name is None and fallback_language is not None:
-            logger.info(
-                "Using configured speaker prompt for missing Client mapper voice",
+            logger.warning(
+                "voice_fallback requested_voice=%s resolved_language=%s "
+                "fallback_path=%s",
+                voice_name,
+                fallback_language,
+                Config.VOICE_SAMPLE_PATH,
                 extra={
                     "event": "voice_fallback",
                     "requested_voice": voice_name,

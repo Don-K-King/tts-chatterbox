@@ -248,6 +248,10 @@ def test_missing_mapper_voice_uses_default_prompt_and_exact_language(
         for record in caplog.records
         if getattr(record, "event", None) == "voice_fallback"
     )
+    assert record.levelname == "WARNING"
+    assert "voice_fallback" in record.getMessage()
+    assert f"requested_voice={voice_name}" in record.getMessage()
+    assert f"resolved_language={voice_name.removesuffix('_pat')}" in record.getMessage()
     assert record.requested_voice == voice_name
     assert record.resolved_language == voice_name.removesuffix("_pat")
     assert record.fallback_path == fallback_path
