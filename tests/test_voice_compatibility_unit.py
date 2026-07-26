@@ -530,8 +530,15 @@ def test_status_adds_model_info_without_changing_existing_contract(monkeypatch):
         "message": "No active TTS requests",
     }
     expected_model_info = {"family": "chatterbox", "variant": "multilingual-v3"}
+    expected_queue = {"capacity": 1, "active": 0, "queued": 0}
     monkeypatch.setattr(status, "get_tts_status", lambda: dict(base_status))
     monkeypatch.setattr(status, "get_model_info", lambda: expected_model_info)
+    monkeypatch.setattr(
+        status,
+        "get_inference_queue_stats",
+        lambda: expected_queue,
+        raising=False,
+    )
 
     result = asyncio.run(
         status.get_processing_status(
@@ -547,7 +554,8 @@ def test_status_adds_model_info_without_changing_existing_contract(monkeypatch):
         assert result[key] == value
     assert result["model_info"] == expected_model_info
     assert filtered["model_info"] == expected_model_info
-    assert "inference_queue" not in result
+    assert result["inference_queue"] == expected_queue
+    assert filtered["inference_queue"] == expected_queue
 
 
 def test_existing_nested_status_payload_remains_valid_without_model_info():

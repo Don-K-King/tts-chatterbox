@@ -35,6 +35,7 @@ from app.core import (
     TTSStatus, start_tts_request, update_tts_status, get_voice_library
 )
 from app.core.tts_model import get_model, is_multilingual, supports_language
+from app.core.inference_scheduler import run_model_generate
 from app.core.text_processing import split_text_for_streaming, get_streaming_settings
 from app.core.tts_cache import (
     get_or_load_voice_prompt,
@@ -501,8 +502,6 @@ async def generate_speech_internal(
                             current_chunk=0, total_chunks=len(chunks))
 
             # Generate audio for each chunk with memory management
-            loop = asyncio.get_event_loop()
-
             for i, chunk in enumerate(chunks):
                 # Update progress
                 current_step = f"Generating audio for chunk {i+1}/{len(chunks)}"
@@ -526,9 +525,9 @@ async def generate_speech_internal(
                     if is_multilingual():
                         generate_kwargs["language_id"] = language_id
 
-                    audio_tensor = await loop.run_in_executor(
-                        None,
-                        lambda: model.generate(**generate_kwargs)
+                    audio_tensor = await run_model_generate(
+                        model,
+                        **generate_kwargs,
                     )
 
                     # Ensure tensor is on the correct device and detached
@@ -784,7 +783,6 @@ async def generate_speech_streaming(
             yield wav_header
 
             # Generate and stream audio for each chunk
-            loop = asyncio.get_event_loop()
             total_samples = 0
 
             for i, chunk in enumerate(chunks):
@@ -798,16 +796,14 @@ async def generate_speech_streaming(
                 # Use torch.no_grad() to prevent gradient accumulation
                 with torch.no_grad():
                     # Run TTS generation in executor to avoid blocking
-                    audio_tensor = await loop.run_in_executor(
-                        None,
-                        lambda: model.generate(
-                            text=chunk,
-                            audio_prompt_path=voice_sample_path,
-                            exaggeration=exaggeration,
-                            cfg_weight=cfg_weight,
-                            temperature=temperature,
-                            **({'language_id': language_id} if is_multilingual() else {})
-                        )
+                    audio_tensor = await run_model_generate(
+                        model,
+                        text=chunk,
+                        audio_prompt_path=voice_sample_path,
+                        exaggeration=exaggeration,
+                        cfg_weight=cfg_weight,
+                        temperature=temperature,
+                        **({'language_id': language_id} if is_multilingual() else {})
                     )
 
                     # Ensure tensor is on CPU for streaming
@@ -1020,8 +1016,6 @@ async def generate_speech_sse(
             yield f"data: {info_event.model_dump_json()}\n\n"
 
             # Generate and stream audio for each chunk as SSE events
-            loop = asyncio.get_event_loop()
-
             for i, chunk in enumerate(chunks):
                 # Update progress
                 current_step = f"SSE streaming audio for chunk {i+1}/{len(chunks)} ({streaming_settings['strategy']} strategy)"
@@ -1033,16 +1027,14 @@ async def generate_speech_sse(
                 # Use torch.no_grad() to prevent gradient accumulation
                 with torch.no_grad():
                     # Run TTS generation in executor to avoid blocking
-                    audio_tensor = await loop.run_in_executor(
-                        None,
-                        lambda: model.generate(
-                            text=chunk,
-                            audio_prompt_path=voice_sample_path,
-                            exaggeration=exaggeration,
-                            cfg_weight=cfg_weight,
-                            temperature=temperature,
-                            **({'language_id': language_id} if is_multilingual() else {})
-                        )
+                    audio_tensor = await run_model_generate(
+                        model,
+                        text=chunk,
+                        audio_prompt_path=voice_sample_path,
+                        exaggeration=exaggeration,
+                        cfg_weight=cfg_weight,
+                        temperature=temperature,
+                        **({'language_id': language_id} if is_multilingual() else {})
                     )
 
                     # Ensure tensor is on CPU for processing

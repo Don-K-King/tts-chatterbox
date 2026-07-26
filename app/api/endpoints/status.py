@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query
 
 from app.models import TTSStatusResponse, TTSStatisticsResponse, APIInfoResponse
 from app.core.tts_model import get_model_info
+from app.core.inference_scheduler import get_inference_queue_stats
 from app.core import (
     add_route_aliases,
     get_tts_status,
@@ -40,6 +41,7 @@ async def get_processing_status(
     # Get base status
     status = get_tts_status()
     status["model_info"] = get_model_info()
+    status["inference_queue"] = get_inference_queue_stats()
     
     # Add memory information if requested
     if include_memory:

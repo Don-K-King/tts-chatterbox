@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from app.models import HealthResponse
 from app.config import Config
 from app.core import get_memory_info, add_route_aliases
+from app.core.inference_scheduler import get_inference_queue_stats
 from app.core.tts_model import (
     get_model, 
     get_device, 
@@ -64,6 +65,7 @@ async def health_check():
         initialization_progress=init_progress,
         initialization_error=init_error,
         model_info=get_model_info(),
+        inference_queue=get_inference_queue_stats(),
     )
 
 

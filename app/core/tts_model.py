@@ -12,6 +12,7 @@ ensure_headless_tqdm_defaults()
 
 from chatterbox.tts import ChatterboxTTS
 from app.core.chatterbox_v3 import MODEL_PROVENANCE, load_multilingual_model
+from app.core.inference_scheduler import run_model_generate
 from app.core.mtl import SUPPORTED_LANGUAGES
 from app.config import Config, detect_device
 
@@ -41,46 +42,39 @@ async def _warmup_model() -> None:
     if _model is None:
         raise RuntimeError("Model must be initialized before warm-up")
 
-    loop = asyncio.get_event_loop()
+    generate_kwargs = {
+        "text": "Warm-up ready!",
+        "audio_prompt_path": Config.VOICE_SAMPLE_PATH,
+        "exaggeration": Config.EXAGGERATION,
+        "cfg_weight": Config.CFG_WEIGHT,
+        "temperature": Config.TEMPERATURE,
+    }
 
-    def _run_generation():
-        import torch
+    if _is_multilingual:
+        generate_kwargs["language_id"] = "en"
 
-        with torch.no_grad():
-            generate_kwargs = {
-                "text": "Warm-up ready!",
-                "audio_prompt_path": Config.VOICE_SAMPLE_PATH,
-                "exaggeration": Config.EXAGGERATION,
-                "cfg_weight": Config.CFG_WEIGHT,
-                "temperature": Config.TEMPERATURE,
-            }
-
-            if _is_multilingual:
-                generate_kwargs["language_id"] = "en"
-
-            audio_tensor = None
-
-            try:
-                audio_tensor = _model.generate(**generate_kwargs)
-
-                if hasattr(audio_tensor, "detach"):
-                    audio_tensor = audio_tensor.detach()
-                if hasattr(audio_tensor, "cpu"):
-                    audio_tensor = audio_tensor.cpu()
-            finally:
-                if audio_tensor is not None:
-                    del audio_tensor
-
-    await loop.run_in_executor(None, _run_generation)
+    audio_tensor = None
+    try:
+        audio_tensor = await run_model_generate(_model, **generate_kwargs)
+        if hasattr(audio_tensor, "detach"):
+            audio_tensor = audio_tensor.detach()
+        if hasattr(audio_tensor, "cpu"):
+            audio_tensor = audio_tensor.cpu()
+    finally:
+        if audio_tensor is not None:
+            del audio_tensor
 
 
 async def initialize_model():
     """Initialize the Chatterbox TTS model"""
-    global _model, _device, _initialization_state, _initialization_error, _initialization_progress, _is_multilingual, _supported_languages
+    global _model, _device, _initialization_state, _initialization_error, _initialization_progress, _is_multilingual, _supported_languages, _warmup_task, _warmup_future
     
     try:
         _initialization_state = InitializationState.INITIALIZING.value
+        _initialization_error = None
         _initialization_progress = "Validating configuration..."
+        _warmup_task = None
+        _warmup_future = None
         
         Config.validate()
         _device = detect_device()
@@ -156,31 +150,17 @@ async def initialize_model():
             _supported_languages = {"en": "English"}  # Standard model only supports English
             print(f"✓ Standard model initialized (English only)")
         
+        _initialization_progress = "Warming up model..."
+        print("Starting model warm-up...")
+        _warmup_task = asyncio.create_task(_warmup_model())
+        _warmup_future = _warmup_task
+        await _warmup_task
+        print("✓ Model warm-up completed")
+
         _initialization_state = InitializationState.READY.value
         _initialization_progress = "Model ready"
         _initialization_error = None
         print(f"✓ Model initialized successfully on {_device}")
-
-        global _warmup_task, _warmup_future
-        _warmup_future = loop.create_future()
-
-        def _on_warmup_complete(task: asyncio.Task) -> None:
-            global _warmup_future
-            try:
-                task.result()
-            except Exception as exc:
-                print(f"✗ Model warm-up failed: {exc}")
-                if _warmup_future and not _warmup_future.done():
-                    _warmup_future.set_exception(exc)
-            else:
-                print("✓ Model warm-up completed")
-                if _warmup_future and not _warmup_future.done():
-                    _warmup_future.set_result(True)
-
-        print("Starting model warm-up in background...")
-        _warmup_task = asyncio.create_task(_warmup_model())
-        _warmup_task.add_done_callback(_on_warmup_complete)
-
         return _model
         
     except Exception as e:
