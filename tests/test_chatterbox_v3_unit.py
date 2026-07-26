@@ -22,6 +22,19 @@ REQUIRED_MODEL_FILES = {
     "conds.pt",
     "Cangjie5_TC.json",
 }
+CHATTERBOX_GIT_REF_RE = re.compile(
+    r"git\+https://github\.com/"
+    r"(?P<repository>[^/\s\"']+/[^@\s\"']*chatterbox[^@\s\"']*\.git)"
+    r"@(?P<ref>[A-Za-z0-9._/-]+)"
+)
+
+
+def _assert_only_pinned_chatterbox_ref(content: str, source: str) -> None:
+    refs = [
+        (match.group("repository"), match.group("ref"))
+        for match in CHATTERBOX_GIT_REF_RE.finditer(content)
+    ]
+    assert refs == [("resemble-ai/chatterbox.git", UPSTREAM_COMMIT)], source
 
 
 def _v3_module():
@@ -54,12 +67,21 @@ def test_package_references_pin_the_official_upstream_commit():
         assert expected in content, filename
         assert "travisvn/chatterbox-multilingual" not in content, filename
         assert "@exp" not in content, filename
+        _assert_only_pinned_chatterbox_ref(content, filename)
 
-        chatterbox_git_refs = re.findall(
-            r"git\+https://github\.com/resemble-ai/chatterbox\.git@([^\s\"']+)",
-            content,
-        )
-        assert chatterbox_git_refs == [UPSTREAM_COMMIT], filename
+
+@pytest.mark.parametrize(
+    "url",
+    (
+        "git+https://github.com/resemble-ai/chatterbox.git@main",
+        "git+https://github.com/resemble-ai/chatterbox.git@master",
+        f"git+https://github.com/a-fork/chatterbox.git@{UPSTREAM_COMMIT}",
+        "git+https://github.com/resemble-ai/chatterbox.git@deadbeef",
+    ),
+)
+def test_chatterbox_git_ref_guard_rejects_floating_forked_or_wrong_refs(url):
+    with pytest.raises(AssertionError):
+        _assert_only_pinned_chatterbox_ref(url, "synthetic")
 
 
 def test_v3_provenance_is_exact_and_default_path_is_stable():
@@ -158,6 +180,7 @@ def test_every_dockerfile_pins_code_model_hash_and_offline_runtime():
         assert "travisvn/chatterbox-multilingual" not in content, dockerfile.name
         assert "@exp" not in content, dockerfile.name
         assert official_ref in content, dockerfile.name
+        _assert_only_pinned_chatterbox_ref(content, dockerfile.name)
         assert "--no-deps" in content, dockerfile.name
         assert "BAKE_CHATTERBOX_MODEL" in content, dockerfile.name
         assert "type=secret,id=hf_token" in content, dockerfile.name
