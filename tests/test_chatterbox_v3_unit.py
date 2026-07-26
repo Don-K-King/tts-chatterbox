@@ -90,6 +90,7 @@ def _write_fake_distribution(
     *,
     commit: str = UPSTREAM_COMMIT,
     metadata: str | None = None,
+    direct_url_content: str | None = None,
 ) -> tuple[Path, Path]:
     dist_info = tmp_path / "chatterbox_tts-0.1.7.dist-info"
     dist_info.mkdir()
@@ -111,18 +112,19 @@ def _write_fake_distribution(
             )
         ).encode("utf-8")
     )
-    (dist_info / "direct_url.json").write_text(
-        json.dumps(
-            {
-                "url": "https://github.com/resemble-ai/chatterbox.git",
-                "vcs_info": {
-                    "commit_id": commit,
-                    "requested_revision": commit,
-                    "vcs": "git",
-                },
+    default_direct_url = json.dumps(
+        {
+            "url": "https://github.com/resemble-ai/chatterbox.git",
+            "vcs_info": {
+                "commit_id": commit,
+                "requested_revision": commit,
+                "vcs": "git",
             },
-            separators=(",", ":"),
-        ),
+        },
+        separators=(",", ":"),
+    )
+    (dist_info / "direct_url.json").write_text(
+        direct_url_content or default_direct_url,
         encoding="utf-8",
     )
     runtime_source = tmp_path / "chatterbox/mtl_tts.py"
@@ -411,6 +413,132 @@ def test_metadata_patch_rejects_unexpected_metadata_without_mutation(tmp_path):
     direct_url_before = direct_url_path.read_bytes()
 
     with pytest.raises(patcher.MetadataPatchError, match="METADATA"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+    assert direct_url_path.read_bytes() == direct_url_before
+
+
+@pytest.mark.parametrize(
+    "additional_requirement",
+    (
+        ' requires-dist: Torch ==2.6.0 ; python_version < "3.14"',
+        'REQUIRES-DIST:\ttorchaudio == 2.6.0; python_version < "3.14"',
+    ),
+)
+def test_metadata_patch_rejects_semantic_torch_duplicates_without_mutation(
+    tmp_path,
+    additional_requirement,
+):
+    valid_metadata = "\n".join(
+        (
+            "Metadata-Version: 2.4",
+            "Name: chatterbox-tts",
+            "Version: 0.1.7",
+            ORIGINAL_TORCH_REQUIREMENT,
+            'Requires-Dist: torch>=2.9.0; python_version >= "3.14"',
+            ORIGINAL_TORCHAUDIO_REQUIREMENT,
+            'Requires-Dist: torchaudio>=2.9.0; python_version >= "3.14"',
+            additional_requirement,
+            "",
+        )
+    )
+    dist_info, _ = _write_fake_distribution(tmp_path, metadata=valid_metadata)
+    metadata_path = dist_info / "METADATA"
+    metadata_before = metadata_path.read_bytes()
+
+    patcher = _metadata_patch_module()
+    with pytest.raises(patcher.MetadataPatchError, match="requirement"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+
+
+def test_metadata_patch_rejects_embedded_source_bytes_without_mutation(tmp_path):
+    embedded = f"X-Audit-Source: prefix {ORIGINAL_TORCH_REQUIREMENT} suffix"
+    valid_metadata = "\n".join(
+        (
+            "Metadata-Version: 2.4",
+            "Name: chatterbox-tts",
+            "Version: 0.1.7",
+            ORIGINAL_TORCH_REQUIREMENT,
+            'Requires-Dist: torch>=2.9.0; python_version >= "3.14"',
+            ORIGINAL_TORCHAUDIO_REQUIREMENT,
+            'Requires-Dist: torchaudio>=2.9.0; python_version >= "3.14"',
+            embedded,
+            "",
+        )
+    )
+    dist_info, _ = _write_fake_distribution(tmp_path, metadata=valid_metadata)
+    metadata_path = dist_info / "METADATA"
+    metadata_before = metadata_path.read_bytes()
+
+    patcher = _metadata_patch_module()
+    with pytest.raises(patcher.MetadataPatchError, match="embedded"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+
+
+@pytest.mark.parametrize(
+    ("direct_url_content", "error"),
+    (
+        (
+            '{"url":"https://example.invalid/chatterbox.git",'
+            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
+            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git"}}}}',
+            "URL",
+        ),
+        (
+            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
+            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
+            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"hg"}}}}',
+            "VCS",
+        ),
+        (
+            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
+            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
+            '"requested_revision":"main","vcs":"git"}}',
+            "revision",
+        ),
+        (
+            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
+            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
+            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git"}},'
+            '"archive_info":{}}',
+            "keys",
+        ),
+        (
+            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
+            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
+            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git","extra":true}}}}',
+            "keys",
+        ),
+        (
+            '{"url":"https://example.invalid/chatterbox.git",'
+            '"url":"https://github.com/resemble-ai/chatterbox.git",'
+            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
+            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git"}}}}',
+            "Duplicate",
+        ),
+    ),
+)
+def test_metadata_patch_rejects_untrusted_direct_url_without_mutation(
+    tmp_path,
+    direct_url_content,
+    error,
+):
+    dist_info, _ = _write_fake_distribution(
+        tmp_path,
+        direct_url_content=direct_url_content,
+    )
+    metadata_path = dist_info / "METADATA"
+    direct_url_path = dist_info / "direct_url.json"
+    metadata_before = metadata_path.read_bytes()
+    direct_url_before = direct_url_path.read_bytes()
+
+    patcher = _metadata_patch_module()
+    with pytest.raises(patcher.MetadataPatchError, match=error):
         patcher.patch_distribution_metadata(dist_info)
 
     assert metadata_path.read_bytes() == metadata_before
