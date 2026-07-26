@@ -34,7 +34,6 @@ pip install --upgrade pip
 # Install dependencies
 echo "📥 Installing dependencies..."
 pip install -r requirements.txt
-pip install --no-deps -r docker/chatterbox-upstream.txt
 
 # Copy environment file if it doesn't exist
 if [ ! -f ".env" ]; then

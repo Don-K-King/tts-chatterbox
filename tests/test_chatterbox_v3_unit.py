@@ -41,6 +41,15 @@ def _assert_only_pinned_chatterbox_ref(content: str, source: str) -> None:
     assert refs == [("resemble-ai/chatterbox.git", UPSTREAM_COMMIT)], source
 
 
+def _assert_no_direct_torch_dependency(content: str, source: str) -> None:
+    direct_torch_dependency = re.search(
+        r"(?m)^\s*[\"']?(?:torch|torchvision|torchaudio)"
+        r"(?:\[[^\]]+\])?\s*(?:[<>=!~@;,\"']|$)",
+        content,
+    )
+    assert direct_torch_dependency is None, source
+
+
 def _v3_module():
     module_path = ROOT / "app/core/chatterbox_v3.py"
     if not module_path.exists():
@@ -60,16 +69,22 @@ def _write_model_directory(path: Path, *, v3_payload: bytes = b"not-the-model") 
         (path / filename).write_bytes(v3_payload if filename == MODEL_FILE else b"stub")
 
 
-def test_packaging_excludes_the_conflicting_chatterbox_dependency():
+def test_generic_manifests_pin_upstream_without_overriding_its_torch_family():
+    expected = (
+        "chatterbox-tts @ "
+        f"git+https://github.com/resemble-ai/chatterbox.git@{UPSTREAM_COMMIT}"
+    )
+
     for filename in ("pyproject.toml", "requirements.txt"):
         content = (ROOT / filename).read_text(encoding="utf-8")
-        assert "chatterbox-tts @" not in content, filename
-        assert not _chatterbox_git_refs(content), filename
+        assert expected in content, filename
+        _assert_only_pinned_chatterbox_ref(content, filename)
+        _assert_no_direct_torch_dependency(content, filename)
         assert "travisvn/chatterbox-multilingual" not in content, filename
         assert "@exp" not in content, filename
 
 
-def test_upstream_requirement_is_the_single_exact_chatterbox_source():
+def test_docker_upstream_requirement_is_exact():
     upstream_file = ROOT / "docker/chatterbox-upstream.txt"
     content = upstream_file.read_text(encoding="utf-8")
     expected = (
@@ -81,11 +96,12 @@ def test_upstream_requirement_is_the_single_exact_chatterbox_source():
     _assert_only_pinned_chatterbox_ref(content, upstream_file.name)
 
 
-def test_install_script_installs_pinned_upstream_without_dependencies():
+def test_install_script_uses_the_complete_generic_requirements_path():
     content = (ROOT / "install.sh").read_text(encoding="utf-8")
 
     assert "pip install -r requirements.txt" in content
-    assert "pip install --no-deps -r docker/chatterbox-upstream.txt" in content
+    assert "pip install --no-deps" not in content
+    assert "docker/chatterbox-upstream.txt" not in content
     assert not _chatterbox_git_refs(content)
 
 
@@ -95,8 +111,8 @@ def test_setup_metadata_reads_only_resolvable_requirements():
 
     assert 'open("requirements.txt"' in setup_source
     assert "install_requires=requirements" in setup_source
-    assert "chatterbox-tts @" not in requirements
-    assert not _chatterbox_git_refs(requirements)
+    _assert_only_pinned_chatterbox_ref(requirements, "requirements.txt")
+    _assert_no_direct_torch_dependency(requirements, "requirements.txt")
 
 
 @pytest.mark.parametrize(

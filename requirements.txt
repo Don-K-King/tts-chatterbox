@@ -1,10 +1,8 @@
+# Chatterbox resolves its compatible generic Torch/TorchAudio dependencies.
+chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2
+
 # Required for Chatterbox TTS watermarker functionality
 resemble-perth
-
-# PyTorch family used by the Blackwell/CUDA 12.8 images
-torch==2.7.0
-torchvision==0.22.0
-torchaudio==2.7.0
 
 # FastAPI and ASGI server
 fastapi>=0.104.0
