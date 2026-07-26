@@ -486,6 +486,11 @@ async def update_voice_language(
 
     except HTTPException:
         raise
+    except ProtectedVoiceError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"message": str(e), "type": "protected_voice_error"}}
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

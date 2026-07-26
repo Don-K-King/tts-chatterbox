@@ -1,8 +1,11 @@
 import json
 from pathlib import Path
 
-from app.config import Config
-from app.core.voice_library import VoiceLibrary
+from tests.torchless_imports import isolated_tts_imports
+
+with isolated_tts_imports():
+    from app.config import Config
+    from app.core.voice_library import VoiceLibrary
 
 
 def test_migrate_voice_updates_default_voice_path(tmp_path, monkeypatch):

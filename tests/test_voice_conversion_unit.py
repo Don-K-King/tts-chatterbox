@@ -1,10 +1,13 @@
 import asyncio
 from types import SimpleNamespace
 
-import torch
 import pytest
 
-from app.api.endpoints import speech
+from tests.torchless_imports import isolated_tts_imports
+
+with isolated_tts_imports():
+    import torch
+    from app.api.endpoints import speech
 
 
 @pytest.fixture(autouse=True)

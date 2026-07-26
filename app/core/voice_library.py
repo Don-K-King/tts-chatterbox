@@ -562,6 +562,9 @@ class VoiceLibrary:
         if actual_name is None:
             return False
 
+        if is_protected_voice(actual_name):
+            raise ProtectedVoiceError(actual_name)
+
         metadata = self._metadata["voices"].get(actual_name)
         if metadata is None:
             return False

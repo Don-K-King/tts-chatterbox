@@ -8,63 +8,24 @@ import hashlib
 import importlib.util
 import json
 import shutil
-import sys
-import types
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
 
-if "torch" not in sys.modules:
-    torch_stub = types.ModuleType("torch")
-    torch_stub.Tensor = object
-    torch_stub.cuda = types.SimpleNamespace(
-        is_available=lambda: False,
-        empty_cache=lambda: None,
-    )
-    torch_stub.backends = types.SimpleNamespace()
-    torch_stub.int16 = object()
-    sys.modules["torch"] = torch_stub
+from tests.torchless_imports import isolated_tts_imports
 
-if "torchaudio" not in sys.modules:
-    torchaudio_stub = types.ModuleType("torchaudio")
-    torchaudio_stub.load = lambda *_args, **_kwargs: None
-    torchaudio_stub.save = lambda *_args, **_kwargs: None
-    sys.modules["torchaudio"] = torchaudio_stub
-
-if "chatterbox" not in sys.modules:
-    chatterbox_stub = types.ModuleType("chatterbox")
-    chatterbox_tts_stub = types.ModuleType("chatterbox.tts")
-    chatterbox_tts_stub.ChatterboxTTS = type("ChatterboxTTS", (), {})
-    sys.modules["chatterbox"] = chatterbox_stub
-    sys.modules["chatterbox.tts"] = chatterbox_tts_stub
-
-from app.api.endpoints import health, speech, status, voices
-from app.config import Config
-from app.core.voice_library import VoiceLibrary
-from app.models.responses import HealthResponse, TTSStatusResponse
-
-try:
+with isolated_tts_imports():
+    from app.api.endpoints import health, speech, status, voices
+    from app.config import Config
+    from app.core.voice_library import VoiceLibrary
     from app.core.voice_protection import (
         PROTECTED_VOICE_HASHES,
         ProtectedVoiceError,
         ProtectedVoiceValidationError,
         validate_protected_voices,
     )
-except ModuleNotFoundError:
-    PROTECTED_VOICE_HASHES = {}
-
-    class ProtectedVoiceError(RuntimeError):
-        """RED-only placeholder until the protection boundary exists."""
-
-    class ProtectedVoiceValidationError(RuntimeError):
-        """RED-only placeholder until the protection boundary exists."""
-
-        missing: tuple[str, ...] = ()
-        changed: tuple[str, ...] = ()
-
-    def validate_protected_voices(_voice_dir):
-        raise NotImplementedError("voice protection boundary is missing")
+    from app.models.responses import HealthResponse, TTSStatusResponse
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -413,6 +374,45 @@ def test_user_voice_remains_renameable_and_deletable(tmp_path):
     assert not renamed_path.exists()
 
 
+@pytest.mark.parametrize("voice_name", ("de_pat1", "de_pat"))
+def test_core_rejects_protected_voice_language_update(tmp_path, voice_name):
+    library_dir = tmp_path / "library"
+    protected_path = library_dir / "de_pat1.wav"
+    library_dir.mkdir()
+    protected_path.write_bytes(b"protected")
+    _write_library_metadata(
+        library_dir,
+        {
+            "de_pat1": _voice_metadata(
+                "de_pat1",
+                protected_path,
+                language="de",
+            )
+        },
+    )
+    library = VoiceLibrary(library_dir=str(library_dir))
+
+    with pytest.raises(ProtectedVoiceError, match="de_pat1"):
+        library.update_voice_language(voice_name, "fr")
+
+    assert library.get_voice_language("de_pat1") == "de"
+
+
+def test_user_voice_language_remains_updateable(tmp_path):
+    library_dir = tmp_path / "library"
+    user_path = library_dir / "speaker.wav"
+    library_dir.mkdir()
+    user_path.write_bytes(b"speaker")
+    _write_library_metadata(
+        library_dir,
+        {"speaker": _voice_metadata("speaker", user_path, language="en")},
+    )
+    library = VoiceLibrary(library_dir=str(library_dir))
+
+    assert library.update_voice_language("speaker", "fr") is True
+    assert library.get_voice_language("speaker") == "fr"
+
+
 @pytest.mark.parametrize(
     ("endpoint", "args"),
     (
@@ -436,6 +436,30 @@ def test_api_returns_conflict_for_protected_voice_mutation(
 
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(endpoint(*args))
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail["error"]["type"] == "protected_voice_error"
+
+
+@pytest.mark.parametrize("voice_name", ("de_pat1", "de_pat"))
+def test_api_returns_conflict_for_protected_voice_language_update(
+    voice_name,
+    monkeypatch,
+):
+    class ProtectedLibrary:
+        def update_voice_language(self, name, _language):
+            raise ProtectedVoiceError("de_pat1" if name == "de_pat" else name)
+
+    monkeypatch.setattr(voices, "get_voice_library", ProtectedLibrary)
+    monkeypatch.setattr(voices, "is_multilingual", lambda: True)
+    monkeypatch.setattr(
+        voices,
+        "get_supported_languages",
+        lambda: {"de": "German", "fr": "French"},
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(voices.update_voice_language(voice_name, "fr"))
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail["error"]["type"] == "protected_voice_error"
