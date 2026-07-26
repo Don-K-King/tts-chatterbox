@@ -1,0 +1,205 @@
+"""Focused, dependency-free tests for the pinned Chatterbox V3 boundary."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import re
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCKERFILES = tuple(sorted((ROOT / "docker").glob("Dockerfile*")))
+UPSTREAM_COMMIT = "5de7a54aa4e5e2baadb0182dde554908b48b85c2"
+MODEL_REVISION = "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18"
+MODEL_SHA256 = "5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953"
+MODEL_FILE = "t3_mtl23ls_v3.safetensors"
+REQUIRED_MODEL_FILES = {
+    "ve.pt",
+    MODEL_FILE,
+    "s3gen.pt",
+    "grapheme_mtl_merged_expanded_v1.json",
+    "conds.pt",
+    "Cangjie5_TC.json",
+}
+
+
+def _v3_module():
+    module_path = ROOT / "app/core/chatterbox_v3.py"
+    if not module_path.exists():
+        pytest.fail("app.core.chatterbox_v3 provenance/loader boundary is missing")
+    spec = importlib.util.spec_from_file_location(
+        "chatterbox_v3_under_test", module_path
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_model_directory(path: Path, *, v3_payload: bytes = b"not-the-model") -> None:
+    path.mkdir()
+    for filename in REQUIRED_MODEL_FILES:
+        (path / filename).write_bytes(v3_payload if filename == MODEL_FILE else b"stub")
+
+
+def test_package_references_pin_the_official_upstream_commit():
+    expected = (
+        "chatterbox-tts @ "
+        f"git+https://github.com/resemble-ai/chatterbox.git@{UPSTREAM_COMMIT}"
+    )
+
+    for filename in ("pyproject.toml", "requirements.txt"):
+        content = (ROOT / filename).read_text(encoding="utf-8")
+        assert expected in content, filename
+        assert "travisvn/chatterbox-multilingual" not in content, filename
+        assert "@exp" not in content, filename
+
+        chatterbox_git_refs = re.findall(
+            r"git\+https://github\.com/resemble-ai/chatterbox\.git@([^\s\"']+)",
+            content,
+        )
+        assert chatterbox_git_refs == [UPSTREAM_COMMIT], filename
+
+
+def test_v3_provenance_is_exact_and_default_path_is_stable():
+    v3 = _v3_module()
+
+    assert v3.DEFAULT_MODEL_DIR == Path("/opt/chatterbox-models/v3")
+    assert v3.MODEL_PROVENANCE == {
+        "family": "chatterbox",
+        "variant": "multilingual-v3",
+        "package_version": "0.1.7",
+        "upstream_commit": UPSTREAM_COMMIT,
+        "model_revision": MODEL_REVISION,
+        "model_file": MODEL_FILE,
+        "model_sha256": MODEL_SHA256,
+    }
+
+
+def test_missing_v3_model_file_is_rejected(tmp_path):
+    v3 = _v3_module()
+    model_dir = tmp_path / "model"
+    _write_model_directory(model_dir)
+    (model_dir / MODEL_FILE).unlink()
+
+    with pytest.raises(v3.ModelArtifactError, match=MODEL_FILE):
+        v3.validate_model_directory(model_dir)
+
+
+def test_wrong_v3_model_hash_is_rejected(tmp_path):
+    v3 = _v3_module()
+    model_dir = tmp_path / "model"
+    _write_model_directory(model_dir, v3_payload=b"tampered")
+
+    with pytest.raises(v3.ModelArtifactError, match="SHA-256 mismatch"):
+        v3.validate_model_directory(model_dir)
+
+
+def test_loader_validates_then_uses_from_local_v3(monkeypatch, tmp_path):
+    v3 = _v3_module()
+    model_dir = tmp_path / "model"
+    calls = []
+    sentinel = object()
+
+    def fake_validate(path):
+        calls.append(("validate", Path(path)))
+        return Path(path)
+
+    class FakeMultilingualTTS:
+        @classmethod
+        def from_local(cls, checkpoint_dir, device, t3_model):
+            calls.append(("from_local", Path(checkpoint_dir), device, t3_model))
+            return sentinel
+
+        @classmethod
+        def from_pretrained(cls, *args, **kwargs):
+            raise AssertionError(
+                "from_pretrained must never be used for multilingual V3"
+            )
+
+    monkeypatch.setattr(v3, "validate_model_directory", fake_validate)
+
+    result = v3.load_multilingual_model(
+        model_dir=model_dir,
+        device="cuda",
+        model_class=FakeMultilingualTTS,
+    )
+
+    assert result is sentinel
+    assert calls == [
+        ("validate", model_dir),
+        ("from_local", model_dir, "cuda", "v3"),
+    ]
+
+
+def test_core_loader_does_not_use_multilingual_from_pretrained():
+    source = (ROOT / "app/core/tts_model.py").read_text(encoding="utf-8")
+
+    assert "load_multilingual_model" in source
+    assert "ChatterboxMultilingualTTS.from_pretrained" not in source
+    assert "snapshot_download" not in source
+
+
+def test_core_model_info_exposes_v3_provenance_fields_additively():
+    source = (ROOT / "app/core/tts_model.py").read_text(encoding="utf-8")
+
+    assert "model_info.update(MODEL_PROVENANCE)" in source
+
+
+def test_every_dockerfile_pins_code_model_hash_and_offline_runtime():
+    assert DOCKERFILES
+    official_ref = (
+        "git+https://github.com/resemble-ai/chatterbox.git@" + UPSTREAM_COMMIT
+    )
+
+    for dockerfile in DOCKERFILES:
+        content = dockerfile.read_text(encoding="utf-8")
+        assert "travisvn/chatterbox-multilingual" not in content, dockerfile.name
+        assert "@exp" not in content, dockerfile.name
+        assert official_ref in content, dockerfile.name
+        assert "--no-deps" in content, dockerfile.name
+        assert "BAKE_CHATTERBOX_MODEL" in content, dockerfile.name
+        assert "type=secret,id=hf_token" in content, dockerfile.name
+        assert "ARG HF_TOKEN" not in content, dockerfile.name
+        assert "ENV HF_TOKEN" not in content, dockerfile.name
+        assert MODEL_REVISION in content, dockerfile.name
+        assert MODEL_SHA256 in content, dockerfile.name
+        assert "/opt/chatterbox-models/v3" in content, dockerfile.name
+        assert "HF_HUB_OFFLINE=1" in content, dockerfile.name
+        assert "TRANSFORMERS_OFFLINE=1" in content, dockerfile.name
+
+
+def test_model_bake_script_uses_exact_snapshot_and_allowlist():
+    source = (ROOT / "scripts/bake_chatterbox_v3.py").read_text(encoding="utf-8")
+
+    assert "snapshot_download(" in source
+    assert 'repo_id="ResembleAI/chatterbox"' in source
+    assert f'revision="{MODEL_REVISION}"' in source
+    assert "local_dir=model_dir" in source
+    for filename in REQUIRED_MODEL_FILES:
+        assert repr(filename) in source or f'"{filename}"' in source
+    assert MODEL_SHA256 in source
+    assert "HF_TOKEN" in source
+
+
+@pytest.mark.parametrize(
+    ("dockerfile_name", "index_url"),
+    (
+        ("Dockerfile.cpu", "https://download.pytorch.org/whl/cpu"),
+        ("Dockerfile.uv", "https://download.pytorch.org/whl/cpu"),
+        ("Dockerfile", "https://download.pytorch.org/whl/cu128"),
+        ("Dockerfile.gpu", "https://download.pytorch.org/whl/cu128"),
+        ("Dockerfile.uv.gpu", "https://download.pytorch.org/whl/cu128"),
+        ("Dockerfile.blackwell", "https://download.pytorch.org/whl/cu128"),
+    ),
+)
+def test_dockerfiles_hold_torch_27_family(dockerfile_name, index_url):
+    content = (ROOT / "docker" / dockerfile_name).read_text(encoding="utf-8")
+
+    assert "torch==2.7.0" in content
+    assert "torchvision==0.22.0" in content
+    assert "torchaudio==2.7.0" in content
+    assert index_url in content
+    assert "torch==2.6.0" not in content
+    assert "torchaudio==2.6.0" not in content

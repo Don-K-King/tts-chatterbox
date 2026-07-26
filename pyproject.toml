@@ -7,11 +7,11 @@ readme = "README.md"
 license = { text = "AGPLv3" }
 requires-python = ">=3.11, <3.12"
 dependencies = [
-  # "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git",
-  "chatterbox-tts @ git+https://github.com/travisvn/chatterbox-multilingual.git@exp",
+  "chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2",
   "resemble-perth",
-  "torch>=2.0.0,<2.7.0",
-  "torchaudio>=2.0.0,<2.7.0",
+  "torch==2.7.0",
+  "torchvision==0.22.0",
+  "torchaudio==2.7.0",
   "fastapi>=0.104.0",
   "uvicorn[standard]>=0.24.0",
   "pydantic>=2.0.0",

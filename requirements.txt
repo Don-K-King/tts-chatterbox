@@ -1,13 +1,13 @@
-# Chatterbox TTS Core Package with multilingual support
-# chatterbox-tts==0.1.4
-chatterbox-tts @ git+https://github.com/travisvn/chatterbox-multilingual.git@exp
+# Chatterbox TTS Core Package with multilingual V3 support
+chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2
 
 # Required for Chatterbox TTS watermarker functionality
 resemble-perth
 
-# PyTorch with CPU support (ensure CPU compatibility)
-torch>=2.0.0,<2.7.0
-torchaudio>=2.0.0,<2.7.0
+# PyTorch family used by the Blackwell/CUDA 12.8 images
+torch==2.7.0
+torchvision==0.22.0
+torchaudio==2.7.0
 
 # FastAPI and ASGI server
 fastapi>=0.104.0
@@ -33,4 +33,4 @@ pydub>=0.25.1
 prometheus-client>=0.17.0
 
 # Testing Dependencies
-requests>=2.28.0 
+requests>=2.28.0

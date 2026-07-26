@@ -1,0 +1,16 @@
+# Dependencies declared by chatterbox-tts 0.1.7 at the pinned upstream commit,
+# excluding torch/torchaudio so Docker's explicit 2.7.0 install remains intact.
+numpy>=1.24.0,<2.0.0
+librosa==0.11.0
+s3tokenizer
+transformers==5.2.0
+diffusers==0.29.0
+resemble-perth
+conformer==0.3.2
+safetensors==0.5.3
+spacy-pkuseg
+pykakasi==2.3.0
+gradio==6.8.0
+pyloudnorm
+omegaconf
+huggingface-hub

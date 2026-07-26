@@ -11,7 +11,7 @@ from app.patches import ensure_headless_tqdm_defaults
 ensure_headless_tqdm_defaults()
 
 from chatterbox.tts import ChatterboxTTS
-from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+from app.core.chatterbox_v3 import MODEL_PROVENANCE, load_multilingual_model
 from app.core.mtl import SUPPORTED_LANGUAGES
 from app.config import Config, detect_device
 
@@ -89,6 +89,8 @@ async def initialize_model():
         print(f"Device: {_device}")
         print(f"Voice sample: {Config.VOICE_SAMPLE_PATH}")
         print(f"Model cache: {Config.MODEL_CACHE_DIR}")
+        if Config.USE_MULTILINGUAL_MODEL:
+            print(f"Chatterbox V3 model directory: {Config.CHATTERBOX_MODEL_DIR}")
         
         _initialization_progress = "Creating model cache directory..."
         # Ensure model cache directory exists
@@ -135,8 +137,11 @@ async def initialize_model():
         if use_multilingual:
             print(f"Loading Chatterbox Multilingual TTS model...")
             _model = await loop.run_in_executor(
-                None, 
-                lambda: ChatterboxMultilingualTTS.from_pretrained(device=_device)
+                None,
+                lambda: load_multilingual_model(
+                    model_dir=Config.CHATTERBOX_MODEL_DIR,
+                    device=_device,
+                )
             )
             _is_multilingual = True
             _supported_languages = SUPPORTED_LANGUAGES.copy()
@@ -238,7 +243,7 @@ def supports_language(language_id: str):
 
 def get_model_info() -> Dict[str, Any]:
     """Get comprehensive model information"""
-    return {
+    model_info = {
         "model_type": "multilingual" if _is_multilingual else "standard",
         "is_multilingual": _is_multilingual,
         "supported_languages": _supported_languages,
@@ -247,6 +252,9 @@ def get_model_info() -> Dict[str, Any]:
         "is_ready": is_ready(),
         "initialization_state": _initialization_state
     }
+    if _is_multilingual:
+        model_info.update(MODEL_PROVENANCE)
+    return model_info
 
 
 async def wait_for_warmup_completion() -> None:

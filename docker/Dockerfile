@@ -1,50 +1,52 @@
-# Use Python 3.11 slim image as base
+# syntax=docker/dockerfile:1.7
 FROM python:3.11-slim
 
-# Set environment variables
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONDONTWRITEBYTECODE=1
 
-# Install system dependencies
 RUN apt-get update && apt-get install -y \
-    git \
-    wget \
-    curl \
-    build-essential \
-    ffmpeg \
-    libsndfile1 \
+    git curl build-essential ffmpeg libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Set working directory
 WORKDIR /app
 
-# Activate the virtual environment for subsequent RUN commands
-ENV VIRTUAL_ENV=/app/.venv
-ENV PATH="$VIRTUAL_ENV/bin:$PATH"
-
-# Install PyTorch with CUDA support (for chatterbox-tts compatibility)
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir torch==2.6.0 torchvision==0.21.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+    pip install --no-cache-dir \
+      torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 \
+      --index-url https://download.pytorch.org/whl/cu128
 
-# Copy requirements and install other dependencies
-COPY requirements.txt ./
-RUN pip install --no-cache-dir fastapi uvicorn[standard] python-dotenv python-multipart requests psutil pydub sse-starlette
+COPY docker/chatterbox-dependencies.txt /tmp/chatterbox-dependencies.txt
+RUN pip install --no-cache-dir -r /tmp/chatterbox-dependencies.txt && \
+    pip install --no-cache-dir \
+      fastapi uvicorn[standard] pydantic python-dotenv python-multipart \
+      requests psutil pydub sse-starlette prometheus-client
 
-# Install chatterbox-tts — with the breaking fix (pkuseg package exclusion) 
-RUN pip install git+https://github.com/travisvn/chatterbox-multilingual.git@exp
+RUN pip install --no-cache-dir --no-deps \
+    git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2
 
-# Copy application code
+COPY scripts/bake_chatterbox_v3.py /usr/local/bin/bake_chatterbox_v3.py
+ARG BAKE_CHATTERBOX_MODEL=true
+# HF revision: 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18
+# t3_mtl23ls_v3.safetensors SHA-256: 5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953
+RUN --mount=type=secret,id=hf_token,required=false \
+    /bin/bash -c 'set -euo pipefail; \
+      mkdir -p /opt/chatterbox-models/v3; \
+      if [ "${BAKE_CHATTERBOX_MODEL}" = "true" ]; then \
+        if [ -s /run/secrets/hf_token ]; then export HF_TOKEN="$(cat /run/secrets/hf_token)"; fi; \
+        python /usr/local/bin/bake_chatterbox_v3.py \
+          --local-dir /opt/chatterbox-models/v3 \
+          --revision 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18 \
+          --expected-sha256 5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953; \
+      else \
+        echo "[chatterbox-build] BAKE_CHATTERBOX_MODEL=false; model omitted"; \
+      fi'
+
 COPY app/ ./app/
 COPY main.py ./
 COPY assets/default-voices/ ./assets/default-voices/
-
-# Copy voice sample if it exists (optional, can be mounted)
 COPY voice-sample.mp3 ./voice-sample.mp3
-
-# Create directories for model cache and voice library (separate from source code)
 RUN mkdir -p /cache /voices /data/long_text_jobs
 
-# Set default environment variables
 ENV PORT=4123
 ENV EXAGGERATION=0.5
 ENV CFG_WEIGHT=0.5
@@ -54,23 +56,19 @@ ENV MAX_CHUNK_LENGTH=280
 ENV MAX_TOTAL_LENGTH=3000
 ENV DEVICE=auto
 ENV MODEL_CACHE_DIR=/cache
+ENV CHATTERBOX_MODEL_DIR=/opt/chatterbox-models/v3
 ENV VOICE_LIBRARY_DIR=/voices
 ENV HOST=0.0.0.0
-
-# Long text TTS settings
 ENV LONG_TEXT_DATA_DIR=/data/long_text_jobs
 ENV LONG_TEXT_MAX_LENGTH=100000
 ENV LONG_TEXT_CHUNK_SIZE=2500
 ENV LONG_TEXT_SILENCE_PADDING_MS=200
 ENV LONG_TEXT_JOB_RETENTION_DAYS=7
 ENV LONG_TEXT_MAX_CONCURRENT_JOBS=3
+ENV HF_HUB_OFFLINE=1
+ENV TRANSFORMERS_OFFLINE=1
 
-# Expose port
 EXPOSE ${PORT}
-
-# Health check
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5m --retries=3 \
     CMD curl -f http://localhost:${PORT}/health || exit 1
-
-# Run the application with the new entry point
-CMD ["python", "main.py"] 
+CMD ["python", "main.py"]
