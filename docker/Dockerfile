@@ -27,6 +27,9 @@ COPY scripts/patch_chatterbox_metadata.py /usr/local/bin/patch_chatterbox_metada
 RUN python /usr/local/bin/patch_chatterbox_metadata.py
 RUN pip check
 
+COPY scripts/bake_pkuseg_model.py /usr/local/bin/bake_pkuseg_model.py
+RUN python /usr/local/bin/bake_pkuseg_model.py
+
 COPY scripts/bake_chatterbox_v3.py /usr/local/bin/bake_chatterbox_v3.py
 ARG BAKE_CHATTERBOX_MODEL=true
 # HF revision: 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18
@@ -60,6 +63,7 @@ ENV MAX_TOTAL_LENGTH=3000
 ENV DEVICE=auto
 ENV MODEL_CACHE_DIR=/cache
 ENV CHATTERBOX_MODEL_DIR=/opt/chatterbox-models/v3
+ENV PKUSEG_HOME=/opt/pkuseg
 ENV VOICE_LIBRARY_DIR=/voices
 ENV HOST=0.0.0.0
 ENV LONG_TEXT_DATA_DIR=/data/long_text_jobs

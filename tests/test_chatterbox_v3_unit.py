@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 from pathlib import PurePosixPath
 import re
+import stat
+import zipfile
 
 import pytest
 
@@ -22,6 +24,12 @@ UPSTREAM_COMMIT = "5de7a54aa4e5e2baadb0182dde554908b48b85c2"
 MODEL_REVISION = "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18"
 MODEL_SHA256 = "5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953"
 MODEL_FILE = "t3_mtl23ls_v3.safetensors"
+PKUSEG_MODEL_URL = (
+    "https://github.com/explosion/spacy-pkuseg/releases/download/"
+    "v0.0.26/spacy_ontonotes.zip"
+)
+PKUSEG_MODEL_SHA256 = "b216e7f92de7ae285aeab8feba2faa8ea8216e5995ff6fb3d391cc8356db1bfe"
+PKUSEG_MODEL_SIZE = 34567143
 ORIGINAL_TORCH_REQUIREMENT = 'Requires-Dist: torch==2.6.0; python_version < "3.14"'
 ORIGINAL_TORCHAUDIO_REQUIREMENT = (
     'Requires-Dist: torchaudio==2.6.0; python_version < "3.14"'
@@ -90,6 +98,54 @@ def _metadata_patch_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _pkuseg_bake_module():
+    module_path = ROOT / "scripts/bake_pkuseg_model.py"
+    if not module_path.exists():
+        pytest.fail("scripts/bake_pkuseg_model.py is missing")
+    spec = importlib.util.spec_from_file_location(
+        "bake_pkuseg_model_under_test",
+        module_path,
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _pkuseg_archive(
+    *,
+    entries: tuple[tuple[zipfile.ZipInfo | str, bytes], ...] | None = None,
+) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+        for member, content in entries or (
+            ("features.msgpack", b"features"),
+            ("weights.npz", b"weights"),
+        ):
+            archive.writestr(member, content)
+    return buffer.getvalue()
+
+
+class _FakePkusegDistribution:
+    def __init__(self, *, name: str = "spacy-pkuseg", version: str = "1.0.1"):
+        self.metadata = {"Name": name}
+        self.version = version
+
+
+def _configure_pkuseg_bake(monkeypatch, baker, archive_bytes):
+    monkeypatch.setattr(baker, "MODEL_SIZE", len(archive_bytes))
+    monkeypatch.setattr(
+        baker,
+        "MODEL_SHA256",
+        hashlib.sha256(archive_bytes).hexdigest(),
+    )
+    monkeypatch.setattr(
+        baker.importlib_metadata,
+        "distributions",
+        lambda: [_FakePkusegDistribution()],
+    )
 
 
 def _write_fake_distribution(
@@ -370,6 +426,167 @@ def test_every_dockerfile_pins_code_model_hash_and_offline_runtime():
         assert "/opt/chatterbox-models/v3" in content, dockerfile.name
         assert "HF_HUB_OFFLINE=1" in content, dockerfile.name
         assert "TRANSFORMERS_OFFLINE=1" in content, dockerfile.name
+
+
+def test_docker_dependencies_pin_spacy_pkuseg_exactly():
+    dependency_file = ROOT / "docker/chatterbox-dependencies.txt"
+    requirements = [
+        line.strip()
+        for line in dependency_file.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+
+    assert [line for line in requirements if line.startswith("spacy-pkuseg")] == [
+        "spacy-pkuseg==1.0.1"
+    ]
+
+
+def test_pkuseg_bake_constants_are_immutable():
+    baker = _pkuseg_bake_module()
+
+    assert baker.EXPECTED_DISTRIBUTION == "spacy-pkuseg"
+    assert baker.EXPECTED_VERSION == "1.0.1"
+    assert baker.MODEL_URL == PKUSEG_MODEL_URL
+    assert baker.MODEL_SHA256 == PKUSEG_MODEL_SHA256
+    assert baker.MODEL_SIZE == PKUSEG_MODEL_SIZE
+    assert baker.DEFAULT_HOME == Path("/opt/pkuseg")
+
+
+def test_pkuseg_bake_downloads_validates_and_extracts(monkeypatch, tmp_path):
+    baker = _pkuseg_bake_module()
+    archive_bytes = _pkuseg_archive()
+    _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
+    requested_urls = []
+
+    def open_archive(url, *, timeout):
+        requested_urls.append((url, timeout))
+        return io.BytesIO(archive_bytes)
+
+    monkeypatch.setattr(baker.urllib_request, "urlopen", open_archive)
+    home = tmp_path / "pkuseg"
+
+    result = baker.bake_pkuseg_model(home)
+
+    assert result == home / "spacy_ontonotes"
+    assert requested_urls == [(PKUSEG_MODEL_URL, baker.DOWNLOAD_TIMEOUT_SECONDS)]
+    assert (home / "spacy_ontonotes.zip").read_bytes() == archive_bytes
+    assert (result / "features.msgpack").read_bytes() == b"features"
+    assert (result / "weights.npz").read_bytes() == b"weights"
+    assert not list(home.glob(".*.tmp"))
+
+
+def test_pkuseg_bake_is_idempotent_without_second_download(monkeypatch, tmp_path):
+    baker = _pkuseg_bake_module()
+    archive_bytes = _pkuseg_archive()
+    _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
+    downloads = 0
+
+    def open_archive(url, *, timeout):
+        nonlocal downloads
+        downloads += 1
+        return io.BytesIO(archive_bytes)
+
+    monkeypatch.setattr(baker.urllib_request, "urlopen", open_archive)
+    home = tmp_path / "pkuseg"
+
+    first = baker.bake_pkuseg_model(home)
+    second = baker.bake_pkuseg_model(home)
+
+    assert first == second == home / "spacy_ontonotes"
+    assert downloads == 1
+
+
+@pytest.mark.parametrize(
+    "distribution",
+    (
+        _FakePkusegDistribution(name="different-package"),
+        _FakePkusegDistribution(version="1.0.2"),
+    ),
+)
+def test_pkuseg_bake_rejects_wrong_distribution_or_version(
+    monkeypatch,
+    tmp_path,
+    distribution,
+):
+    baker = _pkuseg_bake_module()
+    monkeypatch.setattr(
+        baker.importlib_metadata,
+        "distributions",
+        lambda: [distribution],
+    )
+    monkeypatch.setattr(
+        baker.urllib_request,
+        "urlopen",
+        lambda *args, **kwargs: pytest.fail("download must not start"),
+    )
+
+    with pytest.raises(baker.PkusegBakeError, match="distribution|version"):
+        baker.bake_pkuseg_model(tmp_path / "pkuseg")
+
+
+def _unsafe_pkuseg_member(kind):
+    if kind == "absolute":
+        return "/tmp/pkuseg-escape", b"escape"
+    if kind == "traversal":
+        return "../pkuseg-escape", b"escape"
+    member = zipfile.ZipInfo("unsafe")
+    member.create_system = 3
+    file_type = stat.S_IFLNK if kind == "symlink" else stat.S_IFIFO
+    member.external_attr = (file_type | 0o777) << 16
+    return member, b"unsafe"
+
+
+@pytest.mark.parametrize("kind", ("absolute", "traversal", "symlink", "nonregular"))
+def test_pkuseg_bake_rejects_unsafe_zip_members(monkeypatch, tmp_path, kind):
+    baker = _pkuseg_bake_module()
+    archive_bytes = _pkuseg_archive(
+        entries=(
+            ("features.msgpack", b"features"),
+            ("weights.npz", b"weights"),
+            _unsafe_pkuseg_member(kind),
+        )
+    )
+    _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
+    monkeypatch.setattr(
+        baker.urllib_request,
+        "urlopen",
+        lambda url, *, timeout: io.BytesIO(archive_bytes),
+    )
+
+    with pytest.raises(baker.PkusegBakeError, match="ZIP|member|regular"):
+        baker.bake_pkuseg_model(tmp_path / "pkuseg")
+
+    assert not (tmp_path / "pkuseg-escape").exists()
+    assert not (tmp_path / "pkuseg/spacy_ontonotes").exists()
+
+
+def test_every_dockerfile_bakes_pkuseg_before_runtime():
+    assert len(DOCKERFILES) == 6
+
+    for dockerfile in DOCKERFILES:
+        content = dockerfile.read_text(encoding="utf-8")
+        dependency_install = content.index("-r /tmp/chatterbox-dependencies.txt")
+        bake_copy = content.index(
+            "COPY scripts/bake_pkuseg_model.py " "/usr/local/bin/bake_pkuseg_model.py"
+        )
+        bake_run = content.index("RUN python /usr/local/bin/bake_pkuseg_model.py")
+        runtime_copy = content.index("COPY app/ ./app/")
+        command = content.index("CMD [")
+
+        assert dependency_install < bake_copy < bake_run < runtime_copy, dockerfile.name
+        assert "ENV PKUSEG_HOME=/opt/pkuseg" in content, dockerfile.name
+        assert bake_run < command, dockerfile.name
+        assert "site-packages/spacy_pkuseg" not in content, dockerfile.name
+
+
+def test_pkuseg_offline_fix_does_not_patch_runtime_sources():
+    runtime_sources = [ROOT / "main.py", *(ROOT / "app").rglob("*.py")]
+
+    for source_path in runtime_sources:
+        content = source_path.read_text(encoding="utf-8")
+        assert PKUSEG_MODEL_URL not in content, source_path
+        assert "spacy_pkuseg" not in content, source_path
+        assert "PKUSEG_HOME" not in content, source_path
 
 
 def test_model_bake_script_uses_exact_snapshot_and_allowlist():
