@@ -159,6 +159,38 @@ def test_cancellation_after_executor_submission_holds_slot_until_thread_finishes
     asyncio.run(scenario())
 
 
+def test_repeated_cancellation_cannot_interrupt_slot_release():
+    scheduler_module = _scheduler_module()
+
+    async def scenario():
+        scheduler = scheduler_module.InferenceScheduler(capacity=1)
+        model = RecordingModel(blocking_text="cancelled")
+        cancelled = asyncio.create_task(scheduler.run_generate(model, text="cancelled"))
+        await _wait_until(lambda: model.started == ["cancelled"])
+
+        cancelled.cancel()
+        await scheduler._state_lock.acquire()
+        try:
+            model.release.set()
+            await _wait_until(lambda: model.finished == ["cancelled"])
+            await asyncio.sleep(0)
+            cancelled.cancel()
+            await asyncio.sleep(0)
+        finally:
+            scheduler._state_lock.release()
+
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        assert scheduler.get_stats() == {
+            "capacity": 1,
+            "active": 0,
+            "queued": 0,
+        }
+        assert await scheduler.run_generate(model, text="follower") == "follower"
+
+    asyncio.run(scenario())
+
+
 def test_cancellation_before_execution_removes_waiter_without_deadlock():
     scheduler_module = _scheduler_module()
 
@@ -183,6 +215,37 @@ def test_cancellation_before_execution_removes_waiter_without_deadlock():
         assert await follower == "follower"
         assert model.started == ["active", "follower"]
         assert scheduler.get_stats()["queued"] == 0
+
+    asyncio.run(scenario())
+
+
+def test_executor_submission_failure_releases_slot_and_next_request_recovers(
+    monkeypatch,
+):
+    scheduler_module = _scheduler_module()
+
+    async def scenario():
+        scheduler = scheduler_module.InferenceScheduler(capacity=1)
+        model = RecordingModel()
+        loop = asyncio.get_running_loop()
+        real_run_in_executor = loop.run_in_executor
+
+        def fail_submission(*_args, **_kwargs):
+            raise RuntimeError("executor unavailable")
+
+        monkeypatch.setattr(loop, "run_in_executor", fail_submission)
+        with pytest.raises(RuntimeError, match="executor unavailable"):
+            await scheduler.run_generate(model, text="not-submitted")
+
+        assert scheduler.get_stats() == {
+            "capacity": 1,
+            "active": 0,
+            "queued": 0,
+        }
+
+        monkeypatch.setattr(loop, "run_in_executor", real_run_in_executor)
+        assert await scheduler.run_generate(model, text="recovered") == "recovered"
+        assert model.started == ["recovered"]
 
     asyncio.run(scenario())
 

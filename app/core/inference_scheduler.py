@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from typing import Any, Deque, Dict
+from typing import Any, Awaitable, Deque, Dict
 
 
 class _Waiter:
@@ -58,6 +58,30 @@ class InferenceScheduler:
             self._dispatch_locked()
 
     @staticmethod
+    async def _complete_cleanup(cleanup: Awaitable[None]) -> bool:
+        """Finish scheduler cleanup despite repeated caller cancellation."""
+        cleanup_task = asyncio.create_task(cleanup)
+        cancellation_seen = False
+        while not cleanup_task.done():
+            try:
+                await asyncio.shield(cleanup_task)
+            except asyncio.CancelledError:
+                cancellation_seen = True
+        cleanup_task.result()
+        return cancellation_seen
+
+    async def _remove_or_release_waiter(self, waiter: _Waiter) -> None:
+        async with self._state_lock:
+            if waiter.granted:
+                self._active -= 1
+                self._dispatch_locked()
+            else:
+                try:
+                    self._waiters.remove(waiter)
+                except ValueError:
+                    pass
+
+    @staticmethod
     def _generate(model: Any, generate_kwargs: Dict[str, Any]) -> Any:
         try:
             import torch
@@ -99,32 +123,25 @@ class InferenceScheduler:
         try:
             await waiter.future
         except asyncio.CancelledError:
-            async with self._state_lock:
-                if waiter.granted:
-                    self._active -= 1
-                    self._dispatch_locked()
-                else:
-                    try:
-                        self._waiters.remove(waiter)
-                    except ValueError:
-                        pass
+            await self._complete_cleanup(self._remove_or_release_waiter(waiter))
             raise
 
-        executor_future = loop.run_in_executor(
-            None,
-            self._generate,
-            model,
-            generate_kwargs,
-        )
         cancelled = False
         try:
-            result = await asyncio.shield(executor_future)
-        except asyncio.CancelledError:
-            cancelled = True
-            await self._finish_cancelled_inference(executor_future)
-            result = None
+            executor_future = loop.run_in_executor(
+                None,
+                self._generate,
+                model,
+                generate_kwargs,
+            )
+            try:
+                result = await asyncio.shield(executor_future)
+            except asyncio.CancelledError:
+                cancelled = True
+                await self._finish_cancelled_inference(executor_future)
+                result = None
         finally:
-            await self._release()
+            cancelled = (await self._complete_cleanup(self._release())) or cancelled
 
         if cancelled:
             raise asyncio.CancelledError
