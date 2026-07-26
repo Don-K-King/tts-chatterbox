@@ -53,6 +53,16 @@ async def lifespan(app: FastAPI):
     import asyncio
     model_init_task = asyncio.create_task(initialize_model())
 
+    def observe_model_initialization(task: asyncio.Task) -> None:
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            print(f"✗ Model initialization task failed: {exc}")
+
+    model_init_task.add_done_callback(observe_model_initialization)
+
     async def log_warmup_status():
         try:
             await wait_for_warmup_completion()
@@ -79,13 +89,17 @@ async def lifespan(app: FastAPI):
     await stop_background_processor()
     print("Long text background processor stopped")
 
-    # Cancel model initialization if it's still running
+    # Cancel model initialization if it's still running, then always retrieve
+    # its terminal result so neither failure nor cancellation is left unobserved.
     if not model_init_task.done():
         model_init_task.cancel()
-        try:
-            await model_init_task
-        except asyncio.CancelledError:
-            pass
+    try:
+        await model_init_task
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        # The done callback above already logged the initialization failure.
+        pass
 
 
 # Create FastAPI app

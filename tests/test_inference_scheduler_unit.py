@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import gc
 import importlib.util
 from pathlib import Path
 import threading
@@ -14,6 +15,7 @@ import pytest
 from tests.torchless_imports import isolated_tts_imports
 
 with isolated_tts_imports():
+    import app.main as app_main
     from app.api.endpoints import health, status
     from app.core import tts_model
     from app.models.responses import HealthResponse, TTSStatusResponse
@@ -335,6 +337,126 @@ def test_warmup_failure_sets_error_and_keeps_model_unready(monkeypatch):
         assert "warmup exploded" in tts_model.get_initialization_error()
         with pytest.raises(RuntimeError, match="warmup exploded"):
             await tts_model.wait_for_warmup_completion()
+
+    asyncio.run(scenario())
+
+
+def _configure_lightweight_lifespan(monkeypatch) -> None:
+    class VoiceLibrary:
+        @staticmethod
+        def get_default_voice():
+            return None
+
+    monkeypatch.setattr(
+        app_main, "ensure_default_voices_seeded", lambda **_kwargs: None
+    )
+    monkeypatch.setattr(app_main, "validate_protected_voices", lambda _path: None)
+    monkeypatch.setattr(app_main, "get_voice_library", VoiceLibrary)
+
+    async def no_op():
+        return None
+
+    monkeypatch.setattr(app_main, "start_background_processor", no_op)
+    monkeypatch.setattr(app_main, "stop_background_processor", no_op)
+
+
+def test_lifespan_observes_and_logs_completed_model_initialization_failure(
+    monkeypatch,
+    capsys,
+):
+    async def scenario():
+        _configure_lightweight_lifespan(monkeypatch)
+        _configure_lightweight_model_initialization(monkeypatch, object())
+
+        async def failing_warmup():
+            raise RuntimeError("observed initialization failure")
+
+        monkeypatch.setattr(tts_model, "_warmup_model", failing_warmup)
+        monkeypatch.setattr(app_main, "initialize_model", tts_model.initialize_model)
+        monkeypatch.setattr(
+            app_main,
+            "wait_for_warmup_completion",
+            tts_model.wait_for_warmup_completion,
+        )
+
+        unhandled_contexts = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(
+            lambda _loop, context: unhandled_contexts.append(context)
+        )
+        try:
+            async with app_main.lifespan(app_main.app):
+                await _wait_until(
+                    lambda: tts_model.get_initialization_state() == "error"
+                )
+                assert tts_model.is_ready() is False
+                await asyncio.sleep(0)
+            gc.collect()
+            await asyncio.sleep(0)
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert not [
+            context
+            for context in unhandled_contexts
+            if "Task exception was never retrieved" in context.get("message", "")
+        ]
+
+    asyncio.run(scenario())
+
+    assert (
+        "Model initialization task failed: observed initialization failure"
+        in capsys.readouterr().out
+    )
+
+
+def test_lifespan_cancels_and_observes_running_model_initialization_on_shutdown(
+    monkeypatch,
+):
+    async def scenario():
+        _configure_lightweight_lifespan(monkeypatch)
+        initialization_started = asyncio.Event()
+        initialization_cancelled = asyncio.Event()
+
+        async def blocking_initialization():
+            initialization_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                initialization_cancelled.set()
+                raise
+
+        async def blocking_warmup_wait():
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(app_main, "initialize_model", blocking_initialization)
+        monkeypatch.setattr(
+            app_main,
+            "wait_for_warmup_completion",
+            blocking_warmup_wait,
+        )
+
+        unhandled_contexts = []
+        loop = asyncio.get_running_loop()
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(
+            lambda _loop, context: unhandled_contexts.append(context)
+        )
+        try:
+            async with app_main.lifespan(app_main.app):
+                await initialization_started.wait()
+            assert initialization_cancelled.is_set()
+            gc.collect()
+            await asyncio.sleep(0)
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        assert not [
+            context
+            for context in unhandled_contexts
+            if "Task exception was never retrieved" in context.get("message", "")
+        ]
 
     asyncio.run(scenario())
 

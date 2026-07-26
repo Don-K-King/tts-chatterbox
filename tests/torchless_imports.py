@@ -14,6 +14,8 @@ _DEPENDENCY_MODULES = (
     "chatterbox",
     "chatterbox.tts",
     "prometheus_client",
+    "sse_starlette",
+    "sse_starlette.sse",
 )
 
 
@@ -58,6 +60,13 @@ def _prometheus_stub() -> types.ModuleType:
     return module
 
 
+def _sse_starlette_stubs() -> tuple[types.ModuleType, types.ModuleType]:
+    package = types.ModuleType("sse_starlette")
+    sse_module = types.ModuleType("sse_starlette.sse")
+    sse_module.EventSourceResponse = type("EventSourceResponse", (), {})
+    return package, sse_module
+
+
 @contextmanager
 def isolated_tts_imports() -> Iterator[None]:
     """Provide lightweight dependencies while preserving global import state."""
@@ -75,11 +84,14 @@ def isolated_tts_imports() -> Iterator[None]:
         sys.modules.pop(name, None)
 
     chatterbox_package, chatterbox_tts = _chatterbox_stubs()
+    sse_starlette_package, sse_starlette_sse = _sse_starlette_stubs()
     sys.modules["torch"] = _torch_stub()
     sys.modules["torchaudio"] = _torchaudio_stub()
     sys.modules["chatterbox"] = chatterbox_package
     sys.modules["chatterbox.tts"] = chatterbox_tts
     sys.modules["prometheus_client"] = _prometheus_stub()
+    sys.modules["sse_starlette"] = sse_starlette_package
+    sys.modules["sse_starlette.sse"] = sse_starlette_sse
 
     try:
         yield
