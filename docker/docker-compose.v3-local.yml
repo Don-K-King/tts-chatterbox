@@ -1,0 +1,69 @@
+services:
+  chatterbox-v3:
+    container_name: chatterbox-tts-v3-local
+    image: "client-chatterbox-v3-local:${CHATTERBOX_V3_COMMIT:?set a full immutable Git commit}"
+    init: true
+    env_file:
+      - "${CHATTERBOX_V3_RUNTIME_ENV:?set the private runtime env path}"
+    environment:
+      PORT: "4123"
+      HOST: "0.0.0.0"
+      UVICORN_WORKERS: "1"
+      DEVICE: "cuda"
+      USE_MULTILINGUAL_MODEL: "true"
+      CHATTERBOX_MODEL_DIR: /opt/chatterbox-models/v3
+      MODEL_CACHE_DIR: /cache
+      VOICE_LIBRARY_DIR: /voices
+      LONG_TEXT_DATA_DIR: /data/long_text_jobs
+      NVIDIA_VISIBLE_DEVICES: "${TTS_GPU_UUID:?set the pinned GPU UUID}"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      CUDA_VISIBLE_DEVICES: "0"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    ports:
+      - "4123:4123"
+    volumes:
+      - chatterbox-voices:/voices
+      - chatterbox-v3-model-cache:/cache
+      - chatterbox-v3-longtext:/data/long_text_jobs
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids:
+                - "${TTS_GPU_UUID:?set the pinned GPU UUID}"
+              capabilities:
+                - gpu
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - --fail
+        - --silent
+        - http://127.0.0.1:4123/v1/health
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 300s
+    networks:
+      speech-net:
+        aliases:
+          - chatterbox-tts
+
+volumes:
+  chatterbox-voices:
+    external: true
+    name: docker_chatterbox-voices
+  chatterbox-v3-model-cache:
+    external: true
+    name: "${CHATTERBOX_V3_MODEL_VOLUME:?set the isolated V3 model volume}"
+  chatterbox-v3-longtext:
+    external: true
+    name: "${CHATTERBOX_V3_LONGTEXT_VOLUME:?set the isolated V3 long-text volume}"
+
+networks:
+  speech-net:
+    external: true
+    name: speech-net
