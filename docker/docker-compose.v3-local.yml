@@ -2,6 +2,10 @@ services:
   chatterbox-v3:
     container_name: chatterbox-tts-v3-local
     image: "client-chatterbox-v3-local:${CHATTERBOX_V3_COMMIT:?set a full immutable Git commit}"
+    labels:
+      com.client.chatterbox-v3.owner: local-v3-service
+      com.client.chatterbox-v3.run-id: "${CHATTERBOX_V3_RUN_ID:?set the validation run ID}"
+      com.client.chatterbox-v3.head: "${CHATTERBOX_V3_COMMIT:?set a full immutable Git commit}"
     init: true
     env_file:
       - "${CHATTERBOX_V3_RUNTIME_ENV:?set the private runtime env path}"
