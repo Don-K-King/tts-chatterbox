@@ -34,6 +34,7 @@ pip install --upgrade pip
 # Install dependencies
 echo "📥 Installing dependencies..."
 pip install -r requirements.txt
+pip install --no-deps -r docker/chatterbox-upstream.txt
 
 # Copy environment file if it doesn't exist
 if [ ! -f ".env" ]; then
@@ -71,4 +72,4 @@ echo "Test the API:"
 echo "  curl -X POST http://localhost:4123/v1/audio/speech \\"
 echo "    -H 'Content-Type: application/json' \\"
 echo "    -d '{\"input\": \"Hello world!\"}' \\"
-echo "    --output test.wav" 
+echo "    --output test.wav"

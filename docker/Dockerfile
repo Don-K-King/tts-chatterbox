@@ -21,8 +21,8 @@ RUN pip install --no-cache-dir -r /tmp/chatterbox-dependencies.txt && \
       fastapi uvicorn[standard] pydantic python-dotenv python-multipart \
       requests psutil pydub sse-starlette prometheus-client
 
-RUN pip install --no-cache-dir --no-deps \
-    git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2
+COPY docker/chatterbox-upstream.txt /tmp/chatterbox-upstream.txt
+RUN pip install --no-cache-dir --no-deps -r /tmp/chatterbox-upstream.txt
 
 COPY scripts/bake_chatterbox_v3.py /usr/local/bin/bake_chatterbox_v3.py
 ARG BAKE_CHATTERBOX_MODEL=true

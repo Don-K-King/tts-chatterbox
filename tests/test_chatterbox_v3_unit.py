@@ -29,11 +29,15 @@ CHATTERBOX_GIT_REF_RE = re.compile(
 )
 
 
-def _assert_only_pinned_chatterbox_ref(content: str, source: str) -> None:
-    refs = [
+def _chatterbox_git_refs(content: str):
+    return [
         (match.group("repository"), match.group("ref"))
         for match in CHATTERBOX_GIT_REF_RE.finditer(content)
     ]
+
+
+def _assert_only_pinned_chatterbox_ref(content: str, source: str) -> None:
+    refs = _chatterbox_git_refs(content)
     assert refs == [("resemble-ai/chatterbox.git", UPSTREAM_COMMIT)], source
 
 
@@ -56,18 +60,43 @@ def _write_model_directory(path: Path, *, v3_payload: bytes = b"not-the-model") 
         (path / filename).write_bytes(v3_payload if filename == MODEL_FILE else b"stub")
 
 
-def test_package_references_pin_the_official_upstream_commit():
+def test_packaging_excludes_the_conflicting_chatterbox_dependency():
+    for filename in ("pyproject.toml", "requirements.txt"):
+        content = (ROOT / filename).read_text(encoding="utf-8")
+        assert "chatterbox-tts @" not in content, filename
+        assert not _chatterbox_git_refs(content), filename
+        assert "travisvn/chatterbox-multilingual" not in content, filename
+        assert "@exp" not in content, filename
+
+
+def test_upstream_requirement_is_the_single_exact_chatterbox_source():
+    upstream_file = ROOT / "docker/chatterbox-upstream.txt"
+    content = upstream_file.read_text(encoding="utf-8")
     expected = (
         "chatterbox-tts @ "
         f"git+https://github.com/resemble-ai/chatterbox.git@{UPSTREAM_COMMIT}"
     )
 
-    for filename in ("pyproject.toml", "requirements.txt"):
-        content = (ROOT / filename).read_text(encoding="utf-8")
-        assert expected in content, filename
-        assert "travisvn/chatterbox-multilingual" not in content, filename
-        assert "@exp" not in content, filename
-        _assert_only_pinned_chatterbox_ref(content, filename)
+    assert content.strip() == expected
+    _assert_only_pinned_chatterbox_ref(content, upstream_file.name)
+
+
+def test_install_script_installs_pinned_upstream_without_dependencies():
+    content = (ROOT / "install.sh").read_text(encoding="utf-8")
+
+    assert "pip install -r requirements.txt" in content
+    assert "pip install --no-deps -r docker/chatterbox-upstream.txt" in content
+    assert not _chatterbox_git_refs(content)
+
+
+def test_setup_metadata_reads_only_resolvable_requirements():
+    setup_source = (ROOT / "setup.py").read_text(encoding="utf-8")
+    requirements = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+
+    assert 'open("requirements.txt"' in setup_source
+    assert "install_requires=requirements" in setup_source
+    assert "chatterbox-tts @" not in requirements
+    assert not _chatterbox_git_refs(requirements)
 
 
 @pytest.mark.parametrize(
@@ -171,17 +200,17 @@ def test_core_model_info_exposes_v3_provenance_fields_additively():
 
 def test_every_dockerfile_pins_code_model_hash_and_offline_runtime():
     assert DOCKERFILES
-    official_ref = (
-        "git+https://github.com/resemble-ai/chatterbox.git@" + UPSTREAM_COMMIT
-    )
 
     for dockerfile in DOCKERFILES:
         content = dockerfile.read_text(encoding="utf-8")
         assert "travisvn/chatterbox-multilingual" not in content, dockerfile.name
         assert "@exp" not in content, dockerfile.name
-        assert official_ref in content, dockerfile.name
-        _assert_only_pinned_chatterbox_ref(content, dockerfile.name)
-        assert "--no-deps" in content, dockerfile.name
+        assert not _chatterbox_git_refs(content), dockerfile.name
+        assert (
+            "COPY docker/chatterbox-upstream.txt /tmp/chatterbox-upstream.txt"
+            in content
+        ), dockerfile.name
+        assert "--no-deps -r /tmp/chatterbox-upstream.txt" in content, dockerfile.name
         assert "BAKE_CHATTERBOX_MODEL" in content, dockerfile.name
         assert "type=secret,id=hf_token" in content, dockerfile.name
         assert "ARG HF_TOKEN" not in content, dockerfile.name
