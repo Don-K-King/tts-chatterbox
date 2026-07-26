@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import csv
+import fcntl
+import hashlib
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
+from pathlib import PurePosixPath
 import re
 
 import pytest
@@ -123,14 +130,71 @@ def _write_fake_distribution(
         },
         separators=(",", ":"),
     )
-    (dist_info / "direct_url.json").write_text(
+    direct_url_path = dist_info / "direct_url.json"
+    direct_url_path.write_text(
         direct_url_content or default_direct_url,
+        encoding="utf-8",
+    )
+    metadata_bytes = metadata_path.read_bytes()
+    direct_url_bytes = direct_url_path.read_bytes()
+    metadata_digest = (
+        base64.urlsafe_b64encode(hashlib.sha256(metadata_bytes).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    direct_url_digest = (
+        base64.urlsafe_b64encode(hashlib.sha256(direct_url_bytes).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    record_buffer = io.StringIO(newline="")
+    record_writer = csv.writer(record_buffer, lineterminator="\n")
+    record_writer.writerows(
+        (
+            (
+                f"{dist_info.name}/METADATA",
+                f"sha256={metadata_digest}",
+                str(len(metadata_bytes)),
+            ),
+            (
+                f"{dist_info.name}/direct_url.json",
+                f"sha256={direct_url_digest}",
+                str(len(direct_url_bytes)),
+            ),
+            (f"{dist_info.name}/RECORD", "", ""),
+        )
+    )
+    (dist_info / "RECORD").write_text(
+        record_buffer.getvalue(),
         encoding="utf-8",
     )
     runtime_source = tmp_path / "chatterbox/mtl_tts.py"
     runtime_source.parent.mkdir()
     runtime_source.write_text("RUNTIME_SENTINEL = True\n", encoding="utf-8")
     return dist_info, runtime_source
+
+
+class _FakeDistribution:
+    def __init__(
+        self,
+        dist_info: Path,
+        *,
+        name: str = "chatterbox-tts",
+        version: str = "0.1.7",
+        include_direct_url: bool = True,
+    ):
+        self.metadata = {"Name": name}
+        self.version = version
+        self._path = dist_info
+        filenames = ["METADATA", "RECORD"]
+        if include_direct_url:
+            filenames.append("direct_url.json")
+        self.files = [
+            PurePosixPath(dist_info.name) / filename for filename in filenames
+        ]
+
+    def locate_file(self, relative_path):
+        return self._path.parent / Path(str(relative_path))
 
 
 def _write_model_directory(path: Path, *, v3_payload: bytes = b"not-the-model") -> None:
@@ -348,6 +412,7 @@ def test_metadata_patch_rewrites_only_exact_torch_requirements(tmp_path):
     dist_info, runtime_source = _write_fake_distribution(tmp_path)
     direct_url_path = dist_info / "direct_url.json"
     metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
     metadata_before = metadata_path.read_bytes()
     direct_url_before = direct_url_path.read_bytes()
     runtime_before = runtime_source.read_bytes()
@@ -374,6 +439,20 @@ def test_metadata_patch_rewrites_only_exact_torch_requirements(tmp_path):
     assert 'Requires-Dist: torchaudio>=2.9.0; python_version >= "3.14"' in metadata
     assert direct_url_path.read_bytes() == direct_url_before
     assert runtime_source.read_bytes() == runtime_before
+    record_rows = {
+        row[0]: row
+        for row in csv.reader(
+            io.StringIO(record_path.read_text(encoding="utf-8"), newline="")
+        )
+    }
+    metadata_record = record_rows[f"{dist_info.name}/METADATA"]
+    expected_digest = (
+        base64.urlsafe_b64encode(hashlib.sha256(metadata_bytes).digest())
+        .rstrip(b"=")
+        .decode("ascii")
+    )
+    assert metadata_record[1] == f"sha256={expected_digest}"
+    assert metadata_record[2] == str(len(metadata_bytes))
 
 
 def test_metadata_patch_rejects_wrong_commit_without_mutation(tmp_path):
@@ -417,6 +496,385 @@ def test_metadata_patch_rejects_unexpected_metadata_without_mutation(tmp_path):
 
     assert metadata_path.read_bytes() == metadata_before
     assert direct_url_path.read_bytes() == direct_url_before
+
+
+def test_metadata_patch_rejects_malformed_record_without_mutation(tmp_path):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    record_path.write_bytes(b"only,two\n")
+    metadata_before = metadata_path.read_bytes()
+    record_before = record_path.read_bytes()
+
+    with pytest.raises(patcher.MetadataPatchError, match="RECORD"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+    assert record_path.read_bytes() == record_before
+
+
+def test_metadata_patch_rejects_inconsistent_record_without_mutation(tmp_path):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    record_before = record_path.read_bytes()
+    record_path.write_bytes(record_before.replace(b"sha256=", b"sha256=wrong"))
+    inconsistent_record = record_path.read_bytes()
+    metadata_before = metadata_path.read_bytes()
+
+    with pytest.raises(patcher.MetadataPatchError, match="RECORD"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+    assert record_path.read_bytes() == inconsistent_record
+
+
+def test_metadata_patch_rejects_inconsistent_direct_url_record_without_mutation(
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    direct_url_path = dist_info / "direct_url.json"
+    record_path = dist_info / "RECORD"
+    rows = list(
+        csv.reader(io.StringIO(record_path.read_text(encoding="utf-8"), newline=""))
+    )
+    direct_url_record_path = f"{dist_info.name}/direct_url.json"
+    for row in rows:
+        if row[0] == direct_url_record_path:
+            row[1:] = ["sha256=definitely-wrong", "1"]
+    record_buffer = io.StringIO(newline="")
+    csv.writer(record_buffer, lineterminator="\n").writerows(rows)
+    record_path.write_text(record_buffer.getvalue(), encoding="utf-8")
+    originals = {
+        path: path.read_bytes()
+        for path in (metadata_path, direct_url_path, record_path)
+    }
+
+    with pytest.raises(patcher.MetadataPatchError, match="direct_url.*RECORD"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_metadata_patch_temp_failure_leaves_originals_unchanged(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    direct_url_path = dist_info / "direct_url.json"
+    originals = {
+        path: path.read_bytes()
+        for path in (metadata_path, record_path, direct_url_path)
+    }
+
+    real_open = patcher.os.open
+
+    def fail_temp(*args, **kwargs):
+        if args[1] & patcher.os.O_CREAT:
+            raise OSError("simulated temp failure")
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(patcher.os, "open", fail_temp)
+
+    with pytest.raises(patcher.MetadataPatchError, match="temporary"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_metadata_patch_rejects_target_swapped_after_validation(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    original_metadata_path = tmp_path / "original-METADATA"
+    metadata_before = metadata_path.read_bytes()
+    record_before = record_path.read_bytes()
+    real_stage = patcher._stage_regular_temp
+    swapped = False
+
+    def swap_before_first_stage(target, content):
+        nonlocal swapped
+        if target == metadata_path and not swapped:
+            metadata_path.rename(original_metadata_path)
+            metadata_path.symlink_to(original_metadata_path)
+            swapped = True
+        return real_stage(target, content)
+
+    monkeypatch.setattr(patcher, "_stage_regular_temp", swap_before_first_stage)
+
+    with pytest.raises(patcher.MetadataPatchError, match="changed|regular"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.is_symlink()
+    assert original_metadata_path.read_bytes() == metadata_before
+    assert record_path.read_bytes() == record_before
+
+
+def test_metadata_patch_rejects_direct_url_changed_in_place_before_commit(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    direct_url_path = dist_info / "direct_url.json"
+    metadata_before = metadata_path.read_bytes()
+    record_before = record_path.read_bytes()
+    real_stage = patcher._stage_regular_temp
+
+    def mutate_direct_url_after_staging(target, content):
+        temp_path = real_stage(target, content)
+        if target == record_path:
+            direct_url_path.write_bytes(b'{"externally":"changed-before-commit"}')
+        return temp_path
+
+    monkeypatch.setattr(
+        patcher,
+        "_stage_regular_temp",
+        mutate_direct_url_after_staging,
+    )
+
+    with pytest.raises(patcher.MetadataPatchError, match="direct_url"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+    assert record_path.read_bytes() == record_before
+
+
+def test_metadata_patch_holds_exclusive_input_locks_through_commit(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    input_paths = [
+        dist_info / "METADATA",
+        dist_info / "RECORD",
+        dist_info / "direct_url.json",
+    ]
+    names_by_identity = {
+        (path.stat().st_dev, path.stat().st_ino): path.name for path in input_paths
+    }
+    real_flock = fcntl.flock
+    real_replace = patcher.os.replace
+    acquisition_order = []
+    locked_names = set()
+
+    def track_flock(fd, operation):
+        file_stat = os.fstat(fd)
+        name = names_by_identity[(file_stat.st_dev, file_stat.st_ino)]
+        if operation == fcntl.LOCK_EX:
+            acquisition_order.append(name)
+            locked_names.add(name)
+        elif operation == fcntl.LOCK_UN:
+            locked_names.remove(name)
+        return real_flock(fd, operation)
+
+    def require_all_locks(source, target):
+        assert locked_names == {path.name for path in input_paths}
+        return real_replace(source, target)
+
+    monkeypatch.setattr(fcntl, "flock", track_flock)
+    monkeypatch.setattr(patcher.os, "replace", require_all_locks)
+
+    patcher.patch_distribution_metadata(dist_info)
+
+    assert acquisition_order == sorted(path.name for path in input_paths)
+    assert locked_names == set()
+
+
+def test_metadata_patch_rolls_back_when_direct_url_changes_after_first_replace(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    direct_url_path = dist_info / "direct_url.json"
+    metadata_before = metadata_path.read_bytes()
+    record_before = record_path.read_bytes()
+    real_replace = patcher.os.replace
+    replace_calls = 0
+
+    def mutate_after_first_replace(source, target):
+        nonlocal replace_calls
+        replace_calls += 1
+        result = real_replace(source, target)
+        if replace_calls == 1:
+            direct_url_path.write_bytes(b'{"externally":"changed-after-replace"}')
+        return result
+
+    monkeypatch.setattr(patcher.os, "replace", mutate_after_first_replace)
+
+    with pytest.raises(patcher.MetadataPatchError, match="direct_url|rollback"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+    assert record_path.read_bytes() == record_before
+
+
+def test_metadata_patch_second_replace_failure_rolls_back_originals(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    direct_url_path = dist_info / "direct_url.json"
+    originals = {
+        path: path.read_bytes()
+        for path in (metadata_path, record_path, direct_url_path)
+    }
+    real_replace = patcher.os.replace
+    replace_calls = 0
+
+    def fail_second_replace(source, target):
+        nonlocal replace_calls
+        replace_calls += 1
+        if replace_calls == 2:
+            raise OSError("simulated RECORD replace failure")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(patcher.os, "replace", fail_second_replace)
+
+    with pytest.raises(patcher.MetadataPatchError, match="rollback"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_metadata_patch_keyboard_interrupt_on_second_replace_rolls_back_and_fsyncs(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    direct_url_path = dist_info / "direct_url.json"
+    originals = {
+        path: path.read_bytes()
+        for path in (metadata_path, record_path, direct_url_path)
+    }
+    real_replace = patcher.os.replace
+    real_fsync = patcher.os.fsync
+    replace_calls = 0
+    fsync_modes = []
+
+    def interrupt_second_replace(source, target):
+        nonlocal replace_calls
+        replace_calls += 1
+        if replace_calls == 2:
+            raise KeyboardInterrupt
+        return real_replace(source, target)
+
+    def track_fsync(fd):
+        fsync_modes.append(patcher.os.fstat(fd).st_mode)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(patcher.os, "replace", interrupt_second_replace)
+    monkeypatch.setattr(patcher.os, "fsync", track_fsync)
+
+    with pytest.raises(KeyboardInterrupt):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+    assert any(patcher.stat.S_ISDIR(mode) for mode in fsync_modes)
+
+
+def test_metadata_patch_interrupt_after_first_replace_rolls_back_originals(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    direct_url_path = dist_info / "direct_url.json"
+    originals = {
+        path: path.read_bytes()
+        for path in (metadata_path, record_path, direct_url_path)
+    }
+    real_replace = patcher.os.replace
+    replace_calls = 0
+
+    def replace_then_interrupt(source, target):
+        nonlocal replace_calls
+        replace_calls += 1
+        result = real_replace(source, target)
+        if replace_calls == 1:
+            raise KeyboardInterrupt
+        return result
+
+    monkeypatch.setattr(patcher.os, "replace", replace_then_interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_metadata_patch_fsyncs_parent_directory_after_commit(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    real_fsync = patcher.os.fsync
+    fsync_modes = []
+
+    def track_fsync(fd):
+        fsync_modes.append(patcher.os.fstat(fd).st_mode)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(patcher.os, "fsync", track_fsync)
+
+    patcher.patch_distribution_metadata(dist_info)
+
+    assert any(patcher.stat.S_ISDIR(mode) for mode in fsync_modes)
+
+
+@pytest.mark.parametrize(
+    ("filename", "replacement_kind"),
+    (
+        ("METADATA", "symlink"),
+        ("direct_url.json", "symlink"),
+        ("RECORD", "directory"),
+    ),
+)
+def test_metadata_patch_rejects_symlink_or_nonregular_inputs(
+    tmp_path,
+    filename,
+    replacement_kind,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    target = dist_info / filename
+    original = target.read_bytes()
+    target.unlink()
+    if replacement_kind == "symlink":
+        backing = tmp_path / f"{filename}.backing"
+        backing.write_bytes(original)
+        target.symlink_to(backing)
+    else:
+        target.mkdir()
+
+    with pytest.raises(patcher.MetadataPatchError, match="regular"):
+        patcher.patch_distribution_metadata(dist_info)
 
 
 @pytest.mark.parametrize(
@@ -543,6 +1001,183 @@ def test_metadata_patch_rejects_untrusted_direct_url_without_mutation(
 
     assert metadata_path.read_bytes() == metadata_before
     assert direct_url_path.read_bytes() == direct_url_before
+
+
+@pytest.mark.parametrize(
+    "bad_requirement",
+    (
+        "Requires-Dist: this is not a valid requirement ???",
+        'Requires-Dist: torch==2.6.0;\n python_version < "3.14"',
+        'Requires-Dist: torch==2.6.0; "3.14" > python_version',
+        'Requires-Dist: torch==2.6.0; python_version < "3.14" # comment',
+    ),
+)
+def test_metadata_patch_rejects_invalid_folded_or_alternate_requirements(
+    tmp_path,
+    bad_requirement,
+):
+    metadata = "\n".join(
+        (
+            "Metadata-Version: 2.4",
+            "Name: chatterbox-tts",
+            "Version: 0.1.7",
+            ORIGINAL_TORCH_REQUIREMENT,
+            'Requires-Dist: torch>=2.9.0; python_version >= "3.14"',
+            ORIGINAL_TORCHAUDIO_REQUIREMENT,
+            'Requires-Dist: torchaudio>=2.9.0; python_version >= "3.14"',
+            bad_requirement,
+            "",
+        )
+    )
+    dist_info, _ = _write_fake_distribution(tmp_path, metadata=metadata)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    originals = {
+        path: path.read_bytes()
+        for path in (metadata_path, record_path, dist_info / "direct_url.json")
+    }
+
+    patcher = _metadata_patch_module()
+    with pytest.raises(patcher.MetadataPatchError, match="METADATA|requirement"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_metadata_patch_rejects_core_metadata_parser_defects(tmp_path):
+    malformed_metadata = "\n".join(
+        (
+            "Metadata-Version: 2.4",
+            "Name: chatterbox-tts",
+            "Version: 0.1.7",
+            "not-a-header",
+            ORIGINAL_TORCH_REQUIREMENT,
+            ORIGINAL_TORCHAUDIO_REQUIREMENT,
+            "",
+        )
+    )
+    dist_info, _ = _write_fake_distribution(
+        tmp_path,
+        metadata=malformed_metadata,
+    )
+    metadata_path = dist_info / "METADATA"
+    metadata_before = metadata_path.read_bytes()
+
+    patcher = _metadata_patch_module()
+    with pytest.raises(patcher.MetadataPatchError, match="defect"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+
+
+@pytest.mark.parametrize(
+    "metadata_version_headers",
+    (
+        (),
+        ("Metadata-Version: 2.4", "Metadata-Version: 2.4"),
+        ("Metadata-Version: 2.3",),
+    ),
+)
+def test_metadata_patch_rejects_unexpected_metadata_version(
+    tmp_path,
+    metadata_version_headers,
+):
+    metadata = "\n".join(
+        (
+            *metadata_version_headers,
+            "Name: chatterbox-tts",
+            "Version: 0.1.7",
+            ORIGINAL_TORCH_REQUIREMENT,
+            'Requires-Dist: torch>=2.9.0; python_version >= "3.14"',
+            ORIGINAL_TORCHAUDIO_REQUIREMENT,
+            'Requires-Dist: torchaudio>=2.9.0; python_version >= "3.14"',
+            "",
+        )
+    )
+    dist_info, _ = _write_fake_distribution(tmp_path, metadata=metadata)
+    metadata_path = dist_info / "METADATA"
+    record_path = dist_info / "RECORD"
+    originals = {
+        path: path.read_bytes()
+        for path in (metadata_path, record_path, dist_info / "direct_url.json")
+    }
+
+    patcher = _metadata_patch_module()
+    with pytest.raises(patcher.MetadataPatchError, match="Metadata-Version"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert {path: path.read_bytes() for path in originals} == originals
+
+
+def test_distribution_discovery_accepts_canonical_name_variant(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    distribution = _FakeDistribution(dist_info, name="Chatterbox_TTS")
+    monkeypatch.setattr(
+        patcher.importlib_metadata,
+        "distributions",
+        lambda: [distribution],
+    )
+
+    assert patcher._installed_dist_info() == dist_info
+
+
+def test_distribution_discovery_rejects_zero_or_duplicate_matches(
+    monkeypatch,
+    tmp_path,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+
+    monkeypatch.setattr(patcher.importlib_metadata, "distributions", lambda: [])
+    with pytest.raises(patcher.MetadataPatchError, match="exactly one"):
+        patcher._installed_dist_info()
+
+    duplicates = [
+        _FakeDistribution(dist_info, name="chatterbox-tts"),
+        _FakeDistribution(dist_info, name="Chatterbox.TTS"),
+    ]
+    monkeypatch.setattr(
+        patcher.importlib_metadata,
+        "distributions",
+        lambda: duplicates,
+    )
+    with pytest.raises(patcher.MetadataPatchError, match="exactly one"):
+        patcher._installed_dist_info()
+
+
+@pytest.mark.parametrize(
+    ("version", "include_direct_url", "error"),
+    (
+        ("0.1.8", True, "version"),
+        ("0.1.7", False, "files"),
+    ),
+)
+def test_distribution_discovery_rejects_wrong_version_or_file_listing(
+    monkeypatch,
+    tmp_path,
+    version,
+    include_direct_url,
+    error,
+):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path)
+    distribution = _FakeDistribution(
+        dist_info,
+        version=version,
+        include_direct_url=include_direct_url,
+    )
+    monkeypatch.setattr(
+        patcher.importlib_metadata,
+        "distributions",
+        lambda: [distribution],
+    )
+
+    with pytest.raises(patcher.MetadataPatchError, match=error):
+        patcher._installed_dist_info()
 
 
 def test_dockerfiles_patch_metadata_after_upstream_install_then_run_pip_check():
