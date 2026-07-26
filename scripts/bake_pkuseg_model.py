@@ -336,55 +336,96 @@ def _validate_extracted_members_against_archive(
             "Extracted PKUSEG regular-file set differs from the trusted ZIP"
         )
 
-    for relative_path, member in expected_files.items():
-        extracted_path = model_dir.joinpath(*PurePosixPath(relative_path).parts)
-        fd = _open_regular_readonly(
-            extracted_path,
-            "Extracted PKUSEG member",
-        )
-        try:
-            before = os.fstat(fd)
-            extracted_hash, extracted_size = _hash_and_size_fd(
-                fd,
+    opened_members: list[tuple[Path, int, os.stat_result]] = []
+    try:
+        for relative_path, member in expected_files.items():
+            extracted_path = model_dir.joinpath(*PurePosixPath(relative_path).parts)
+            fd = _open_regular_readonly(
                 extracted_path,
-                "extracted PKUSEG member",
+                "Extracted PKUSEG member",
             )
-            after = os.fstat(fd)
-            current_path = extracted_path.lstat()
-        except OSError as exc:
-            raise PkusegBakeError(
-                f"Cannot validate extracted PKUSEG member: {extracted_path}"
-            ) from exc
-        finally:
+            try:
+                before = os.fstat(fd)
+            except OSError as exc:
+                os.close(fd)
+                raise PkusegBakeError(
+                    f"Cannot inspect extracted PKUSEG member: {extracted_path}"
+                ) from exc
+            opened_members.append((extracted_path, fd, before))
+            try:
+                extracted_hash, extracted_size = _hash_and_size_fd(
+                    fd,
+                    extracted_path,
+                    "extracted PKUSEG member",
+                )
+                after = os.fstat(fd)
+            except OSError as exc:
+                raise PkusegBakeError(
+                    f"Cannot validate extracted PKUSEG member: {extracted_path}"
+                ) from exc
+            identity_before = (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            )
+            identity_after = (
+                after.st_dev,
+                after.st_ino,
+                after.st_size,
+                after.st_mtime_ns,
+                after.st_ctime_ns,
+            )
+            if identity_before != identity_after:
+                raise PkusegBakeError(
+                    "Extracted PKUSEG member changed during validation: "
+                    f"{extracted_path}"
+                )
+            expected_hash = _member_sha256(archive, member)
+            if extracted_size != member.file_size or extracted_hash != expected_hash:
+                raise PkusegBakeError(
+                    "Extracted PKUSEG member content/SHA-256 mismatch: "
+                    f"{extracted_path}"
+                )
+
+        # Keep every descriptor open until all members have been checked, then
+        # confirm that each path still resolves to the same regular inode.
+        for extracted_path, fd, before in opened_members:
+            try:
+                final_fd = os.fstat(fd)
+                final_path = extracted_path.lstat()
+            except OSError as exc:
+                raise PkusegBakeError(
+                    f"Cannot revalidate extracted PKUSEG member: {extracted_path}"
+                ) from exc
+            identity_before = (
+                before.st_dev,
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ctime_ns,
+            )
+            identity_final = (
+                final_fd.st_dev,
+                final_fd.st_ino,
+                final_fd.st_size,
+                final_fd.st_mtime_ns,
+                final_fd.st_ctime_ns,
+            )
+            if (
+                identity_before != identity_final
+                or final_path.st_dev != before.st_dev
+                or final_path.st_ino != before.st_ino
+                or not stat.S_ISREG(final_path.st_mode)
+            ):
+                raise PkusegBakeError(
+                    "Extracted PKUSEG member changed during validation: "
+                    f"{extracted_path}"
+                )
+    finally:
+        for _, fd, _ in opened_members:
             os.close(fd)
-        identity_before = (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime_ns,
-            before.st_ctime_ns,
-        )
-        identity_after = (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-            after.st_ctime_ns,
-        )
-        if (
-            identity_before != identity_after
-            or current_path.st_dev != before.st_dev
-            or current_path.st_ino != before.st_ino
-            or not stat.S_ISREG(current_path.st_mode)
-        ):
-            raise PkusegBakeError(
-                f"Extracted PKUSEG member changed during validation: {extracted_path}"
-            )
-        expected_hash = _member_sha256(archive, member)
-        if extracted_size != member.file_size or extracted_hash != expected_hash:
-            raise PkusegBakeError(
-                f"Extracted PKUSEG member content/SHA-256 mismatch: {extracted_path}"
-            )
 
 
 def _write_zip_member(

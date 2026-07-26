@@ -524,6 +524,46 @@ def test_pkuseg_bake_rejects_same_size_tampered_extracted_member(
     assert downloads == 1
 
 
+def test_pkuseg_bake_rejects_member_replaced_after_its_content_check(
+    monkeypatch,
+    tmp_path,
+):
+    baker = _pkuseg_bake_module()
+    archive_bytes = _pkuseg_archive()
+    _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
+    monkeypatch.setattr(
+        baker.urllib_request,
+        "urlopen",
+        lambda url, *, timeout: io.BytesIO(archive_bytes),
+    )
+    home = tmp_path / "pkuseg"
+    model_dir = baker.bake_pkuseg_model(home)
+    features_path = model_dir / "features.msgpack"
+    external_path = tmp_path / "external.msgpack"
+    external_path.write_bytes(b"external")
+    original_open = baker._open_regular_readonly
+    replaced = False
+
+    def replace_first_member_while_opening_second(path, label):
+        nonlocal replaced
+        if path.name == "weights.npz" and not replaced:
+            replaced = True
+            features_path.unlink()
+            features_path.symlink_to(external_path)
+        return original_open(path, label)
+
+    monkeypatch.setattr(
+        baker,
+        "_open_regular_readonly",
+        replace_first_member_while_opening_second,
+    )
+
+    with pytest.raises(baker.PkusegBakeError, match="changed during validation"):
+        baker.bake_pkuseg_model(home)
+
+    assert replaced is True
+
+
 @pytest.mark.parametrize(
     "distribution",
     (
