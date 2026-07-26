@@ -13,6 +13,7 @@ from app.core.tts_model import (
     get_initialization_state,
     get_initialization_progress,
     get_initialization_error,
+    get_model_info,
     is_ready,
     is_initializing
 )
@@ -61,7 +62,8 @@ async def health_check():
         memory_info=get_memory_info(),
         initialization_state=init_state,
         initialization_progress=init_progress,
-        initialization_error=init_error
+        initialization_error=init_error,
+        model_info=get_model_info(),
     )
 
 
@@ -75,4 +77,4 @@ async def ping():
     return {"status": "ok", "message": "Server is running"}
 
 # Export the base router for the main app to use
-__all__ = ["base_router"] 
+__all__ = ["base_router"]

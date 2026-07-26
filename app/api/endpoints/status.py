@@ -6,6 +6,7 @@ from typing import Optional, Dict, Any, List
 from fastapi import APIRouter, Query
 
 from app.models import TTSStatusResponse, TTSStatisticsResponse, APIInfoResponse
+from app.core.tts_model import get_model_info
 from app.core import (
     add_route_aliases,
     get_tts_status,
@@ -38,6 +39,7 @@ async def get_processing_status(
     
     # Get base status
     status = get_tts_status()
+    status["model_info"] = get_model_info()
     
     # Add memory information if requested
     if include_memory:
@@ -214,4 +216,4 @@ async def get_api_info() -> Dict[str, Any]:
 
 
 # Export the base router for the main app to use
-__all__ = ["base_router"] 
+__all__ = ["base_router"]

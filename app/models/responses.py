@@ -17,6 +17,7 @@ class HealthResponse(BaseModel):
     initialization_state: Optional[str] = None
     initialization_progress: Optional[str] = None
     initialization_error: Optional[str] = None
+    model_info: Optional[Dict[str, Any]] = None
 
 
 class ModelInfo(BaseModel):
@@ -112,6 +113,7 @@ class TTSStatusResponse(BaseModel):
     memory_usage: Optional[Dict[str, float]] = None
     total_requests: int = 0
     message: Optional[str] = None
+    model_info: Optional[Dict[str, Any]] = None
 
 
 class TTSStatisticsResponse(BaseModel):

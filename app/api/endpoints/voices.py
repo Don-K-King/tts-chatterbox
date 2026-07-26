@@ -10,6 +10,7 @@ from starlette.background import BackgroundTask
 
 from app.models import ErrorResponse, SupportedLanguagesResponse, SupportedLanguageItem
 from app.core.voice_library import get_voice_library, SUPPORTED_VOICE_FORMATS
+from app.core.voice_protection import ProtectedVoiceError
 from app.core.aliases import add_route_aliases
 from app.core.tts_model import is_multilingual, get_supported_languages
 from app.config import Config
@@ -290,6 +291,11 @@ async def upload_voice(
             }
         )
         
+    except ProtectedVoiceError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"message": str(e), "type": "protected_voice_error"}}
+        )
     except FileExistsError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -522,6 +528,11 @@ async def rename_voice(
         
     except HTTPException:
         raise
+    except ProtectedVoiceError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"message": str(e), "type": "protected_voice_error"}}
+        )
     except FileExistsError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -544,6 +555,7 @@ async def rename_voice(
     responses={
         200: {"description": "Voice deleted successfully"},
         404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
         500: {"model": ErrorResponse}
     },
     summary="Delete a voice",
@@ -568,6 +580,11 @@ async def delete_voice(voice_name: str):
         
     except HTTPException:
         raise
+    except ProtectedVoiceError as e:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"message": str(e), "type": "protected_voice_error"}}
+        )
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

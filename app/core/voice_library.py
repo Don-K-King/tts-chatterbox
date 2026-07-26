@@ -15,6 +15,11 @@ from typing import Dict, List, Optional
 import torchaudio as ta
 
 from app.config import Config
+from app.core.voice_protection import (
+    COMPATIBILITY_VOICE_ALIASES,
+    ProtectedVoiceError,
+    is_protected_voice,
+)
 
 # Supported audio formats for voice uploads
 SUPPORTED_VOICE_FORMATS = {".mp3", ".wav", ".flac", ".m4a", ".ogg"}
@@ -175,6 +180,14 @@ class VoiceLibrary:
 
         voice_name = voice_name.strip()
 
+        if is_protected_voice(voice_name):
+            raise ProtectedVoiceError(voice_name)
+
+        if voice_name in COMPATIBILITY_VOICE_ALIASES:
+            raise FileExistsError(
+                f"Name '{voice_name}' is reserved as a compatibility alias"
+            )
+
         if not language or not language.strip():
             raise ValueError("Language code cannot be empty")
 
@@ -237,13 +250,14 @@ class VoiceLibrary:
             metadata = self._metadata["voices"][voice_name]
             voice_path = Path(metadata["path"])
             if not voice_path.exists():
-                del self._metadata["voices"][voice_name]
-                self._save_metadata()
+                if not is_protected_voice(voice_name):
+                    del self._metadata["voices"][voice_name]
+                    self._save_metadata()
                 return None
             return str(voice_path)
 
-        actual_name = self._get_voice_by_alias(voice_name)
-        if actual_name:
+        actual_name = self.resolve_voice_name(voice_name)
+        if actual_name and actual_name != voice_name:
             return self.get_voice_path(actual_name)
         return None
 
@@ -267,7 +281,8 @@ class VoiceLibrary:
                 }
                 voices.append(voice_data)
             else:
-                removed.append(voice_name)
+                if not is_protected_voice(voice_name):
+                    removed.append(voice_name)
 
         for voice_name in removed:
             del self._metadata["voices"][voice_name]
@@ -280,6 +295,9 @@ class VoiceLibrary:
 
     def delete_voice(self, voice_name: str) -> bool:
         """Delete a voice from the library."""
+
+        if is_protected_voice(voice_name):
+            raise ProtectedVoiceError(voice_name)
 
         if voice_name not in self._metadata["voices"]:
             return False
@@ -301,6 +319,9 @@ class VoiceLibrary:
     def rename_voice(self, old_name: str, new_name: str) -> bool:
         """Rename a voice."""
 
+        if is_protected_voice(old_name):
+            raise ProtectedVoiceError(old_name)
+
         if old_name not in self._metadata["voices"]:
             return False
 
@@ -308,6 +329,14 @@ class VoiceLibrary:
             raise ValueError("Voice name cannot be empty")
 
         new_name = new_name.strip()
+
+        if is_protected_voice(new_name):
+            raise ProtectedVoiceError(new_name)
+
+        if new_name in COMPATIBILITY_VOICE_ALIASES:
+            raise FileExistsError(
+                f"Name '{new_name}' is reserved as a compatibility alias"
+            )
 
         invalid_chars = ["/", "\\", ":", "*", "?", '"', "<", ">", "|"]
         if any(char in new_name for char in invalid_chars):
@@ -350,8 +379,9 @@ class VoiceLibrary:
 
         voice_path = Path(metadata.get("path", ""))
         if not voice_path.exists():
-            del self._metadata["voices"][actual_name]
-            self._save_metadata()
+            if not is_protected_voice(actual_name):
+                del self._metadata["voices"][actual_name]
+                self._save_metadata()
             return None
 
         return {
@@ -370,7 +400,7 @@ class VoiceLibrary:
 
         for voice_name, metadata in list(self._metadata.get("voices", {}).items()):
             voice_path = Path(metadata.get("path", ""))
-            if not voice_path.exists():
+            if not voice_path.exists() and not is_protected_voice(voice_name):
                 del self._metadata["voices"][voice_name]
                 removed.append(voice_name)
 
@@ -450,6 +480,11 @@ class VoiceLibrary:
         if alias in self._metadata["voices"]:
             raise FileExistsError(f"Alias '{alias}' conflicts with existing voice name")
 
+        if alias in COMPATIBILITY_VOICE_ALIASES:
+            raise FileExistsError(
+                f"Alias '{alias}' is reserved as a compatibility alias"
+            )
+
         existing_voice = self._get_voice_by_alias(alias)
         if existing_voice is not None and existing_voice != voice_name:
             raise FileExistsError(f"Alias '{alias}' already exists for voice '{existing_voice}'")
@@ -490,11 +525,19 @@ class VoiceLibrary:
         names = list(self._metadata.get("voices", {}).keys())
         for metadata in self._metadata.get("voices", {}).values():
             names.extend(metadata.get("aliases", []))
+        names.extend(
+            alias
+            for alias, target in COMPATIBILITY_VOICE_ALIASES.items()
+            if target in self._metadata.get("voices", {})
+        )
         return names
 
     def resolve_voice_name(self, name_or_alias: str) -> Optional[str]:
         """Resolve a name or alias to the actual voice name."""
 
+        compatibility_target = COMPATIBILITY_VOICE_ALIASES.get(name_or_alias)
+        if compatibility_target in self._metadata.get("voices", {}):
+            return compatibility_target
         if name_or_alias in self._metadata.get("voices", {}):
             return name_or_alias
         return self._get_voice_by_alias(name_or_alias)

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.tts_model import initialize_model, wait_for_warmup_completion
 from app.core.voice_library import get_voice_library
+from app.core.voice_protection import validate_protected_voices
 from app.core.voice_seed import ensure_default_voices_seeded
 from app.core.background_tasks import start_background_processor, stop_background_processor
 from app.api.router import api_router
@@ -34,9 +35,21 @@ async def lifespan(app: FastAPI):
     # Startup
     print(ascii_art)
     
-    # Start model initialization in the background
-    # This allows the server to respond to health checks immediately
-    # while the model loads asynchronously
+    # Seed voice library with bundled defaults (if necessary)
+    ensure_default_voices_seeded(force=False)
+    validate_protected_voices(Config.VOICE_LIBRARY_DIR)
+
+    # Initialize voice library to restore default voice settings
+    print("Initializing voice library...")
+    voice_lib = get_voice_library()
+    default_voice = voice_lib.get_default_voice()
+    if default_voice:
+        print(f"Restored default voice: {default_voice}")
+    else:
+        print("Using system default voice")
+
+    # Start model initialization only after protected voices are validated.
+    # This allows the server to respond to health checks while the model loads.
     import asyncio
     model_init_task = asyncio.create_task(initialize_model())
 
@@ -49,18 +62,6 @@ async def lifespan(app: FastAPI):
             print("✓ Startup warm-up completed successfully")
 
     asyncio.create_task(log_warmup_status())
-    
-    # Seed voice library with bundled defaults (if necessary)
-    ensure_default_voices_seeded()
-
-    # Initialize voice library to restore default voice settings
-    print("Initializing voice library...")
-    voice_lib = get_voice_library()
-    default_voice = voice_lib.get_default_voice()
-    if default_voice:
-        print(f"Restored default voice: {default_voice}")
-    else:
-        print("Using system default voice")
 
     # Start background processor for long text TTS jobs
     print("Starting long text background processor...")

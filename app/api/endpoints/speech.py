@@ -45,6 +45,7 @@ from app.core.tts_cache import (
     store_audio,
 )
 from app.core.tts_http_logging import build_tts_request_context, log_tts_provider_error
+from app.core.voice_protection import CLIENT_MAPPER_FALLBACK_LANGUAGES
 
 # Create router with aliasing support
 base_router = APIRouter()
@@ -268,6 +269,20 @@ def resolve_voice_path_and_language(voice_name: Optional[str]) -> tuple[str, str
     voice_language = voice_lib.get_voice_language(voice_name)
     
     if voice_path is None:
+        resolved_name = voice_lib.resolve_voice_name(voice_name)
+        fallback_language = CLIENT_MAPPER_FALLBACK_LANGUAGES.get(voice_name)
+        if resolved_name is None and fallback_language is not None:
+            logger.info(
+                "Using configured speaker prompt for missing Client mapper voice",
+                extra={
+                    "event": "voice_fallback",
+                    "requested_voice": voice_name,
+                    "resolved_language": fallback_language,
+                    "fallback_path": Config.VOICE_SAMPLE_PATH,
+                },
+            )
+            return Config.VOICE_SAMPLE_PATH, fallback_language
+
         # Check if it's an OpenAI voice name without an alias mapping
         openai_voices = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}
         if voice_name.lower() in openai_voices:
