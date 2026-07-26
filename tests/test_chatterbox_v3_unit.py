@@ -496,6 +496,34 @@ def test_pkuseg_bake_is_idempotent_without_second_download(monkeypatch, tmp_path
     assert downloads == 1
 
 
+@pytest.mark.parametrize("filename", ("features.msgpack", "weights.npz"))
+def test_pkuseg_bake_rejects_same_size_tampered_extracted_member(
+    monkeypatch,
+    tmp_path,
+    filename,
+):
+    baker = _pkuseg_bake_module()
+    archive_bytes = _pkuseg_archive()
+    _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
+    downloads = 0
+
+    def open_archive(url, *, timeout):
+        nonlocal downloads
+        downloads += 1
+        return io.BytesIO(archive_bytes)
+
+    monkeypatch.setattr(baker.urllib_request, "urlopen", open_archive)
+    home = tmp_path / "pkuseg"
+    model_dir = baker.bake_pkuseg_model(home)
+    extracted_file = model_dir / filename
+    extracted_file.write_bytes(b"X" * extracted_file.stat().st_size)
+
+    with pytest.raises(baker.PkusegBakeError, match="content|SHA-256"):
+        baker.bake_pkuseg_model(home)
+
+    assert downloads == 1
+
+
 @pytest.mark.parametrize(
     "distribution",
     (

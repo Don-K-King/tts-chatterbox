@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 from importlib import metadata as importlib_metadata
 import os
@@ -92,23 +93,21 @@ def _open_regular_readonly(path: Path, label: str) -> int:
     return fd
 
 
-def _hash_and_size(path: Path) -> tuple[str, int]:
-    fd = _open_regular_readonly(path, "PKUSEG model archive")
+def _hash_and_size_fd(fd: int, path: Path, label: str) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
     try:
+        os.lseek(fd, 0, os.SEEK_SET)
         while chunk := os.read(fd, COPY_CHUNK_SIZE):
             digest.update(chunk)
             size += len(chunk)
+        os.lseek(fd, 0, os.SEEK_SET)
     except OSError as exc:
-        raise PkusegBakeError(f"Cannot read PKUSEG model archive: {path}") from exc
-    finally:
-        os.close(fd)
+        raise PkusegBakeError(f"Cannot read {label}: {path}") from exc
     return digest.hexdigest(), size
 
 
-def _validate_archive_file(path: Path) -> None:
-    digest, size = _hash_and_size(path)
+def _validate_archive_digest(digest: str, size: int) -> None:
     if size != MODEL_SIZE:
         raise PkusegBakeError(
             f"PKUSEG model size mismatch: expected {MODEL_SIZE}, got {size}"
@@ -117,6 +116,31 @@ def _validate_archive_file(path: Path) -> None:
         raise PkusegBakeError(
             f"PKUSEG model SHA-256 mismatch: expected {MODEL_SHA256}, got {digest}"
         )
+
+
+@contextmanager
+def _open_validated_archive(path: Path):
+    fd = _open_regular_readonly(path, "PKUSEG model archive")
+    try:
+        digest, size = _hash_and_size_fd(fd, path, "PKUSEG model archive")
+        _validate_archive_digest(digest, size)
+        with os.fdopen(fd, "rb") as stream:
+            fd = -1
+            try:
+                with zipfile.ZipFile(stream, "r") as archive:
+                    yield archive
+            except zipfile.BadZipFile as exc:
+                raise PkusegBakeError(
+                    f"Cannot parse PKUSEG ZIP archive: {path}"
+                ) from exc
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _validate_archive_file(path: Path) -> None:
+    with _open_validated_archive(path):
+        pass
 
 
 def _fsync_directory(path: Path) -> None:
@@ -246,7 +270,7 @@ def _validated_zip_members(
     return members
 
 
-def _validate_extracted_model(model_dir: Path) -> None:
+def _validate_extracted_model(model_dir: Path) -> set[str]:
     try:
         mode = model_dir.lstat().st_mode
     except OSError as exc:
@@ -258,6 +282,7 @@ def _validate_extracted_model(model_dir: Path) -> None:
             f"Extracted PKUSEG model must be a real directory: {model_dir}"
         )
 
+    regular_files = set()
     for root, directories, files in os.walk(model_dir, followlinks=False):
         root_path = Path(root)
         for directory in directories:
@@ -272,6 +297,7 @@ def _validate_extracted_model(model_dir: Path) -> None:
                 raise PkusegBakeError(
                     f"Extracted PKUSEG member is not a regular file: {path}"
                 )
+            regular_files.add(path.relative_to(model_dir).as_posix())
 
     for filename in ("features.msgpack", "weights.npz"):
         path = model_dir / filename
@@ -284,6 +310,80 @@ def _validate_extracted_model(model_dir: Path) -> None:
         if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size <= 0:
             raise PkusegBakeError(
                 f"Required PKUSEG model file must be nonempty and regular: {path}"
+            )
+    return regular_files
+
+
+def _member_sha256(archive: zipfile.ZipFile, member: zipfile.ZipInfo) -> str:
+    digest = hashlib.sha256()
+    with archive.open(member, "r") as source:
+        while chunk := source.read(COPY_CHUNK_SIZE):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _validate_extracted_members_against_archive(
+    archive: zipfile.ZipFile,
+    model_dir: Path,
+) -> None:
+    members = _validated_zip_members(archive)
+    expected_files = {
+        "/".join(parts): member for member, parts in members if not member.is_dir()
+    }
+    actual_files = _validate_extracted_model(model_dir)
+    if actual_files != set(expected_files):
+        raise PkusegBakeError(
+            "Extracted PKUSEG regular-file set differs from the trusted ZIP"
+        )
+
+    for relative_path, member in expected_files.items():
+        extracted_path = model_dir.joinpath(*PurePosixPath(relative_path).parts)
+        fd = _open_regular_readonly(
+            extracted_path,
+            "Extracted PKUSEG member",
+        )
+        try:
+            before = os.fstat(fd)
+            extracted_hash, extracted_size = _hash_and_size_fd(
+                fd,
+                extracted_path,
+                "extracted PKUSEG member",
+            )
+            after = os.fstat(fd)
+            current_path = extracted_path.lstat()
+        except OSError as exc:
+            raise PkusegBakeError(
+                f"Cannot validate extracted PKUSEG member: {extracted_path}"
+            ) from exc
+        finally:
+            os.close(fd)
+        identity_before = (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        )
+        identity_after = (
+            after.st_dev,
+            after.st_ino,
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ctime_ns,
+        )
+        if (
+            identity_before != identity_after
+            or current_path.st_dev != before.st_dev
+            or current_path.st_ino != before.st_ino
+            or not stat.S_ISREG(current_path.st_mode)
+        ):
+            raise PkusegBakeError(
+                f"Extracted PKUSEG member changed during validation: {extracted_path}"
+            )
+        expected_hash = _member_sha256(archive, member)
+        if extracted_size != member.file_size or extracted_hash != expected_hash:
+            raise PkusegBakeError(
+                f"Extracted PKUSEG member content/SHA-256 mismatch: {extracted_path}"
             )
 
 
@@ -319,20 +419,24 @@ def _write_zip_member(
         raise
 
 
-def _extract_archive(archive_path: Path, home: Path, model_dir: Path) -> None:
+def _extract_archive(
+    archive: zipfile.ZipFile,
+    archive_path: Path,
+    home: Path,
+    model_dir: Path,
+) -> None:
     staging_root = home / (
         f".{MODEL_DIRECTORY_NAME}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
     )
     try:
         staging_root.mkdir(mode=0o700)
-        with zipfile.ZipFile(archive_path, "r") as archive:
-            members = _validated_zip_members(archive)
-            for member, parts in members:
-                destination = staging_root.joinpath(*parts)
-                if member.is_dir():
-                    destination.mkdir(parents=True, exist_ok=True)
-                else:
-                    _write_zip_member(archive, member, destination)
+        members = _validated_zip_members(archive)
+        for member, parts in members:
+            destination = staging_root.joinpath(*parts)
+            if member.is_dir():
+                destination.mkdir(parents=True, exist_ok=True)
+            else:
+                _write_zip_member(archive, member, destination)
         _validate_extracted_model(staging_root)
         os.replace(staging_root, model_dir)
         _fsync_directory(home)
@@ -358,17 +462,16 @@ def bake_pkuseg_model(home: Path | str = DEFAULT_HOME) -> Path:
         _download_archive(archive_path)
     except OSError as exc:
         raise PkusegBakeError(f"Cannot inspect PKUSEG archive: {archive_path}") from exc
-    _validate_archive_file(archive_path)
-
-    try:
-        model_dir.lstat()
-    except FileNotFoundError:
-        _extract_archive(archive_path, home_path, model_dir)
-    except OSError as exc:
-        raise PkusegBakeError(
-            f"Cannot inspect extracted PKUSEG model: {model_dir}"
-        ) from exc
-    _validate_extracted_model(model_dir)
+    with _open_validated_archive(archive_path) as archive:
+        try:
+            model_dir.lstat()
+        except FileNotFoundError:
+            _extract_archive(archive, archive_path, home_path, model_dir)
+        except OSError as exc:
+            raise PkusegBakeError(
+                f"Cannot inspect extracted PKUSEG model: {model_dir}"
+            ) from exc
+        _validate_extracted_members_against_archive(archive, model_dir)
     return model_dir
 
 
