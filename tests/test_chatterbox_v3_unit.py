@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import re
 
@@ -14,6 +15,14 @@ UPSTREAM_COMMIT = "5de7a54aa4e5e2baadb0182dde554908b48b85c2"
 MODEL_REVISION = "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18"
 MODEL_SHA256 = "5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953"
 MODEL_FILE = "t3_mtl23ls_v3.safetensors"
+ORIGINAL_TORCH_REQUIREMENT = 'Requires-Dist: torch==2.6.0; python_version < "3.14"'
+ORIGINAL_TORCHAUDIO_REQUIREMENT = (
+    'Requires-Dist: torchaudio==2.6.0; python_version < "3.14"'
+)
+DOCKER_TORCH_REQUIREMENT = 'Requires-Dist: torch==2.7.0; python_version < "3.14"'
+DOCKER_TORCHAUDIO_REQUIREMENT = (
+    'Requires-Dist: torchaudio==2.7.0; python_version < "3.14"'
+)
 REQUIRED_MODEL_FILES = {
     "ve.pt",
     MODEL_FILE,
@@ -61,6 +70,65 @@ def _v3_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _metadata_patch_module():
+    module_path = ROOT / "scripts/patch_chatterbox_metadata.py"
+    if not module_path.exists():
+        pytest.fail("scripts/patch_chatterbox_metadata.py is missing")
+    spec = importlib.util.spec_from_file_location(
+        "patch_chatterbox_metadata_under_test", module_path
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_fake_distribution(
+    tmp_path: Path,
+    *,
+    commit: str = UPSTREAM_COMMIT,
+    metadata: str | None = None,
+) -> tuple[Path, Path]:
+    dist_info = tmp_path / "chatterbox_tts-0.1.7.dist-info"
+    dist_info.mkdir()
+    metadata_path = dist_info / "METADATA"
+    metadata_path.write_bytes(
+        (
+            metadata
+            or "\r\n".join(
+                (
+                    "Metadata-Version: 2.4",
+                    "Name: chatterbox-tts",
+                    "Version: 0.1.7",
+                    ORIGINAL_TORCH_REQUIREMENT,
+                    'Requires-Dist: torch>=2.9.0; python_version >= "3.14"',
+                    ORIGINAL_TORCHAUDIO_REQUIREMENT,
+                    'Requires-Dist: torchaudio>=2.9.0; python_version >= "3.14"',
+                    "",
+                )
+            )
+        ).encode("utf-8")
+    )
+    (dist_info / "direct_url.json").write_text(
+        json.dumps(
+            {
+                "url": "https://github.com/resemble-ai/chatterbox.git",
+                "vcs_info": {
+                    "commit_id": commit,
+                    "requested_revision": commit,
+                    "vcs": "git",
+                },
+            },
+            separators=(",", ":"),
+        ),
+        encoding="utf-8",
+    )
+    runtime_source = tmp_path / "chatterbox/mtl_tts.py"
+    runtime_source.parent.mkdir()
+    runtime_source.write_text("RUNTIME_SENTINEL = True\n", encoding="utf-8")
+    return dist_info, runtime_source
 
 
 def _write_model_directory(path: Path, *, v3_payload: bytes = b"not-the-model") -> None:
@@ -271,3 +339,99 @@ def test_dockerfiles_hold_torch_27_family(dockerfile_name, index_url):
     assert index_url in content
     assert "torch==2.6.0" not in content
     assert "torchaudio==2.6.0" not in content
+
+
+def test_metadata_patch_rewrites_only_exact_torch_requirements(tmp_path):
+    patcher = _metadata_patch_module()
+    dist_info, runtime_source = _write_fake_distribution(tmp_path)
+    direct_url_path = dist_info / "direct_url.json"
+    metadata_path = dist_info / "METADATA"
+    metadata_before = metadata_path.read_bytes()
+    direct_url_before = direct_url_path.read_bytes()
+    runtime_before = runtime_source.read_bytes()
+
+    patcher.patch_distribution_metadata(dist_info)
+
+    metadata_bytes = metadata_path.read_bytes()
+    expected_metadata = metadata_before
+    expected_metadata = expected_metadata.replace(
+        ORIGINAL_TORCH_REQUIREMENT.encode(),
+        DOCKER_TORCH_REQUIREMENT.encode(),
+    )
+    expected_metadata = expected_metadata.replace(
+        ORIGINAL_TORCHAUDIO_REQUIREMENT.encode(),
+        DOCKER_TORCHAUDIO_REQUIREMENT.encode(),
+    )
+    assert metadata_bytes == expected_metadata
+    metadata = metadata_bytes.decode()
+    assert ORIGINAL_TORCH_REQUIREMENT not in metadata
+    assert ORIGINAL_TORCHAUDIO_REQUIREMENT not in metadata
+    assert metadata.count(DOCKER_TORCH_REQUIREMENT) == 1
+    assert metadata.count(DOCKER_TORCHAUDIO_REQUIREMENT) == 1
+    assert 'Requires-Dist: torch>=2.9.0; python_version >= "3.14"' in metadata
+    assert 'Requires-Dist: torchaudio>=2.9.0; python_version >= "3.14"' in metadata
+    assert direct_url_path.read_bytes() == direct_url_before
+    assert runtime_source.read_bytes() == runtime_before
+
+
+def test_metadata_patch_rejects_wrong_commit_without_mutation(tmp_path):
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(tmp_path, commit="deadbeef")
+    metadata_path = dist_info / "METADATA"
+    direct_url_path = dist_info / "direct_url.json"
+    metadata_before = metadata_path.read_bytes()
+    direct_url_before = direct_url_path.read_bytes()
+
+    with pytest.raises(patcher.MetadataPatchError, match="commit"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+    assert direct_url_path.read_bytes() == direct_url_before
+
+
+def test_metadata_patch_rejects_unexpected_metadata_without_mutation(tmp_path):
+    patcher = _metadata_patch_module()
+    unexpected_metadata = "\n".join(
+        (
+            "Metadata-Version: 2.4",
+            "Name: chatterbox-tts",
+            "Version: 0.1.7",
+            ORIGINAL_TORCH_REQUIREMENT.replace("2.6.0", "2.5.0"),
+            ORIGINAL_TORCHAUDIO_REQUIREMENT,
+            "",
+        )
+    )
+    dist_info, _ = _write_fake_distribution(
+        tmp_path,
+        metadata=unexpected_metadata,
+    )
+    metadata_path = dist_info / "METADATA"
+    direct_url_path = dist_info / "direct_url.json"
+    metadata_before = metadata_path.read_bytes()
+    direct_url_before = direct_url_path.read_bytes()
+
+    with pytest.raises(patcher.MetadataPatchError, match="METADATA"):
+        patcher.patch_distribution_metadata(dist_info)
+
+    assert metadata_path.read_bytes() == metadata_before
+    assert direct_url_path.read_bytes() == direct_url_before
+
+
+def test_dockerfiles_patch_metadata_after_upstream_install_then_run_pip_check():
+    for dockerfile in DOCKERFILES:
+        content = dockerfile.read_text(encoding="utf-8")
+        upstream_install = content.index("--no-deps -r /tmp/chatterbox-upstream.txt")
+        patch_copy = content.index(
+            "COPY scripts/patch_chatterbox_metadata.py "
+            "/usr/local/bin/patch_chatterbox_metadata.py"
+        )
+        patch_run = content.index(
+            "RUN python /usr/local/bin/patch_chatterbox_metadata.py"
+        )
+        pip_check = content.index(
+            "RUN uv pip check"
+            if "RUN uv pip install --no-deps" in content
+            else "RUN pip check"
+        )
+
+        assert upstream_install < patch_copy < patch_run < pip_check, dockerfile.name

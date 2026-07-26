@@ -23,6 +23,9 @@ RUN pip install --no-cache-dir -r /tmp/chatterbox-dependencies.txt && \
 
 COPY docker/chatterbox-upstream.txt /tmp/chatterbox-upstream.txt
 RUN pip install --no-cache-dir --no-deps -r /tmp/chatterbox-upstream.txt
+COPY scripts/patch_chatterbox_metadata.py /usr/local/bin/patch_chatterbox_metadata.py
+RUN python /usr/local/bin/patch_chatterbox_metadata.py
+RUN pip check
 
 COPY scripts/bake_chatterbox_v3.py /usr/local/bin/bake_chatterbox_v3.py
 ARG BAKE_CHATTERBOX_MODEL=true
