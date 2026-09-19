@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import importlib.util
 import sys
 import types
-from typing import Iterator
+from typing import Dict, Iterator
 
 _MISSING = object()
 _DEPENDENCY_MODULES = (
@@ -102,6 +103,44 @@ def isolated_tts_imports() -> Iterator[None]:
         sys.modules.update(saved_app_modules)
 
         for name, module in saved_dependencies.items():
+            if module is _MISSING:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
+def _is_missing(name: str) -> bool:
+    if name in sys.modules:
+        return False
+    return importlib.util.find_spec(name) is None
+
+
+@contextmanager
+def stubbed_missing_model_dependencies() -> Iterator[None]:
+    """Stub torch, torchaudio, chatterbox and sse_starlette only where this interpreter lacks them.
+
+    Unlike isolated_tts_imports, prometheus_client stays real and the app modules
+    imported inside stay in sys.modules afterwards: prometheus registers each
+    metric once in one process-wide registry, and importing the same app module
+    a second time raises "Duplicated timeseries in CollectorRegistry".
+    """
+
+    stubs: Dict[str, types.ModuleType] = {}
+    if _is_missing("torch"):
+        stubs["torch"] = _torch_stub()
+    if _is_missing("torchaudio"):
+        stubs["torchaudio"] = _torchaudio_stub()
+    if _is_missing("chatterbox"):
+        stubs["chatterbox"], stubs["chatterbox.tts"] = _chatterbox_stubs()
+    if _is_missing("sse_starlette"):
+        stubs["sse_starlette"], stubs["sse_starlette.sse"] = _sse_starlette_stubs()
+
+    saved = {name: sys.modules.get(name, _MISSING) for name in stubs}
+    sys.modules.update(stubs)
+    try:
+        yield
+    finally:
+        for name, module in saved.items():
             if module is _MISSING:
                 sys.modules.pop(name, None)
             else:

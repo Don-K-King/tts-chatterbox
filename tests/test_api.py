@@ -3,9 +3,19 @@
 Pytest-based API tests for the Chatterbox TTS API
 """
 
+import asyncio
+import importlib
+import io
+import os
+import sys
+import threading
+import time
 import pytest
 from pathlib import Path
+from types import SimpleNamespace
 import uuid
+
+from tests.torchless_imports import stubbed_missing_model_dependencies
 
 # Import test utilities (these are defined in conftest.py and available as fixtures)
 # Import TEST_TEXTS and TEST_PARAMETERS directly here
@@ -357,6 +367,286 @@ class TestPerformanceMetrics:
         # Check audio size to duration ratio (rough quality check)
         audio_per_second = result["audio_size"] / result["duration"]
         assert audio_per_second > 1000  # Basic sanity check
+
+
+# /metrics of the real app, driven in-process. The contract lives in the client
+# repository; the sampler there reads these families by name.
+CONTRACT_ENV = "CLIENT_CHATTERBOX_METRICS_CONTRACT"
+DEFAULT_CONTRACT_PATH = "/path/to/chatterbox_metrics.txt"
+
+TTS_CACHE_COUNTERS = (
+    "tts_voice_prompt_cache_hits_total",
+    "tts_voice_prompt_cache_misses_total",
+    "tts_conversation_audio_cache_hits_total",
+    "tts_conversation_audio_cache_misses_total",
+    "tts_conversation_slot_evictions_total",
+    "tts_missing_conversation_id_total",
+)
+TTS_REQUEST_SAMPLES = (
+    "client_tts_requests_total",
+    "client_tts_errors_total",
+    "client_tts_inflight",
+    "client_tts_queue_depth",
+    "client_tts_request_seconds_count",
+    "client_tts_audio_seconds_total",
+    "client_tts_synthesis_seconds_total",
+    "client_tts_gpu_seconds_total",
+)
+
+
+def _metrics_app():
+    """The real app.main plus its metrics module; torch and chatterbox stubbed only if absent."""
+    pytest.importorskip("prometheus_client")
+    pytest.importorskip("httpx")
+    with stubbed_missing_model_dependencies():
+        app_main = importlib.import_module("app.main")
+    metrics = sys.modules["app.core.metrics"]
+    assert metrics.PROMETHEUS_AVAILABLE
+    return app_main, metrics
+
+
+def _families(text):
+    from prometheus_client.parser import text_string_to_metric_families
+
+    return {
+        family.name: family
+        for family in text_string_to_metric_families(text)
+        if not family.name.endswith("_created")
+    }
+
+
+def _samples(text):
+    """Unlabelled sample name -> value."""
+    return {
+        sample.name: sample.value
+        for family in _families(text).values()
+        for sample in family.samples
+        if not sample.labels
+    }
+
+
+def _contract_classes(text):
+    """Family name -> `# contract:` class of the fixture (counters also under their _total name)."""
+    classes = {}
+    pending = None
+    for line in text.splitlines():
+        if line.startswith("# contract:"):
+            pending = line.split(":", 1)[1].strip()
+        elif line.startswith("# HELP ") and pending:
+            name = line.split()[2]
+            classes[name] = pending
+            classes[name.removesuffix("_total")] = pending
+            pending = None
+    return classes
+
+
+class _StubModel:
+    """Stands in for ChatterboxTTS: generate() returns a (1, samples) waveform at self.sr."""
+
+    sr = 24000
+
+    def __init__(self, device="cuda", samples=48000, release=None):
+        self.device = device
+        self.samples = samples
+        self.release = release
+
+    def generate(self, **_kwargs):
+        if self.release is not None:
+            assert self.release.wait(10), "stub synthesis was never released"
+        else:
+            time.sleep(0.02)
+        return SimpleNamespace(shape=(1, self.samples))
+
+
+class TestMetricsEndpoint:
+    """GET /metrics of the real app in-process - these need no server on :4123."""
+
+    @pytest.fixture(autouse=True)
+    def check_api_health(self):
+        """Replaces the session-wide live-server check for this class only."""
+        yield
+
+    @pytest.fixture
+    def stubbed_synthesis(self, monkeypatch):
+        """The real /v1/audio/speech route; only voice lookup and the model are stubbed."""
+        from fastapi import HTTPException
+
+        app_main, metrics = _metrics_app()
+        speech = sys.modules["app.api.endpoints.speech"]
+        scheduler = sys.modules["app.core.inference_scheduler"]
+        models = {}
+
+        async def generate_speech_internal(*, text, **_kwargs):
+            if text == "fail":
+                raise HTTPException(
+                    status_code=500,
+                    detail={"error": {"message": "stubbed failure", "type": "generation_error"}},
+                )
+            await scheduler.run_model_generate(models.get(text, _StubModel()), text=text)
+            return io.BytesIO(b"RIFF")
+
+        async def skip_error_log(**_kwargs):
+            return None
+
+        monkeypatch.setattr(speech, "generate_speech_internal", generate_speech_internal)
+        monkeypatch.setattr(speech, "resolve_voice_path_and_language", lambda _voice: ("voice.wav", "en"))
+        # The real error log resolves the voice library, which creates ./voices.
+        monkeypatch.setattr(app_main, "log_tts_http_error", skip_error_log)
+        return app_main, metrics, scheduler, models
+
+    def test_metrics_endpoint_exposes_cache_counters_and_tts_families(self):
+        from fastapi.testclient import TestClient
+
+        app_main, metrics = _metrics_app()
+        response = TestClient(app_main.app).get("/metrics", follow_redirects=False)
+
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/plain")
+        samples = _samples(response.text)
+        for name in TTS_CACHE_COUNTERS + TTS_REQUEST_SAMPLES:
+            assert name in samples, name
+        # Without CUDA or NVML the conditional families are absent, never a made-up 0.
+        if metrics.read_cuda_memory() is None:
+            assert "client_tts_gpu_memory_reserved_bytes" not in samples
+            assert "client_tts_gpu_memory_max_allocated_bytes" not in samples
+        if not metrics.read_nvml_gpus():
+            assert not [name for name in _families(response.text) if name.startswith("client_gpu_")]
+        assert any(
+            middleware.cls is metrics.SynthesisMetricsMiddleware
+            for middleware in app_main.app.user_middleware
+        )
+
+    def test_synthesis_increments_requests_and_audio_seconds(self, stubbed_synthesis):
+        from fastapi.testclient import TestClient
+
+        app_main, _metrics, _scheduler, _models = stubbed_synthesis
+        client = TestClient(app_main.app)
+        before = _samples(client.get("/metrics").text)
+
+        answered = client.post("/v1/audio/speech", json={"input": "Guten Tag.", "conversation_id": "metrics-test"})
+        failed = client.post("/v1/audio/speech", json={"input": "fail", "conversation_id": "metrics-test"})
+        after = _samples(client.get("/metrics").text)
+
+        def delta(name):
+            return after[name] - before[name]
+
+        assert answered.status_code == 200
+        assert failed.status_code == 500
+        assert delta("client_tts_requests_total") == 2
+        assert delta("client_tts_errors_total") == 1
+        assert delta("client_tts_request_seconds_count") == 2
+        # 48000 samples at 24000 Hz; the failed request never reached the model.
+        assert delta("client_tts_audio_seconds_total") == pytest.approx(2.0)
+        assert delta("client_tts_synthesis_seconds_total") >= 0.02
+        # The stub sits on "cuda", so every synthesis second is a GPU second.
+        assert delta("client_tts_gpu_seconds_total") == pytest.approx(delta("client_tts_synthesis_seconds_total"))
+        assert after["client_tts_inflight"] == 0
+        assert after["client_tts_queue_depth"] == 0
+
+    def test_queue_depth_counts_requests_waiting_for_the_model(self, stubbed_synthesis):
+        import httpx
+
+        app_main, _metrics, scheduler, models = stubbed_synthesis
+        release = threading.Event()
+        models["first"] = _StubModel(device="cpu", release=release)
+        models["second"] = _StubModel(device="cpu")
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=app_main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+                baseline = _samples((await client.get("/metrics")).text)
+                first = asyncio.create_task(
+                    client.post("/v1/audio/speech", json={"input": "first", "conversation_id": "queue-a"})
+                )
+                second = None
+                try:
+                    await _wait_for(lambda: scheduler.get_inference_queue_stats()["active"] == 1)
+                    second = asyncio.create_task(
+                        client.post("/v1/audio/speech", json={"input": "second", "conversation_id": "queue-b"})
+                    )
+                    await _wait_for(lambda: scheduler.get_inference_queue_stats()["queued"] == 1)
+                    during = _samples((await client.get("/metrics")).text)
+                finally:
+                    release.set()
+                responses = [await first] + ([await second] if second else [])
+                after = _samples((await client.get("/metrics")).text)
+            return baseline, during, responses, after
+
+        baseline, during, responses, after = asyncio.run(asyncio.wait_for(scenario(), 20))
+
+        assert [response.status_code for response in responses] == [200, 200]
+        # One request holds the model, one waits for it.
+        assert during["client_tts_inflight"] - baseline["client_tts_inflight"] == 2
+        assert during["client_tts_queue_depth"] - baseline["client_tts_queue_depth"] == 1
+        assert after["client_tts_inflight"] == 0
+        assert after["client_tts_queue_depth"] == 0
+
+    def test_metric_names_match_backend_contract(self, monkeypatch, tmp_path):
+        from fastapi.testclient import TestClient
+        from prometheus_client.parser import text_string_to_metric_families
+
+        contract_path = Path(os.environ.get(CONTRACT_ENV, DEFAULT_CONTRACT_PATH))
+        if not contract_path.is_file():
+            pytest.skip(
+                f"client /metrics contract not found at {contract_path}; "
+                f"point {CONTRACT_ENV} at the contract fixture of the caller"
+            )
+        contract_text = contract_path.read_text(encoding="utf-8")
+        contract = {family.name: family.type for family in text_string_to_metric_families(contract_text)}
+        classes = _contract_classes(contract_text)
+        assert set(contract) <= set(classes), "every contract family carries a `# contract:` class"
+
+        app_main, metrics = _metrics_app()
+        client = TestClient(app_main.app)
+        (tmp_path / "cpu.stat").write_text("usage_usec 2210000000\nuser_usec 1500000000\n")
+        (tmp_path / "memory.current").write_text("5800000000\n")
+        (tmp_path / "memory.peak").write_text("7300000000\n")
+        monkeypatch.setattr(metrics, "CGROUP_ROOT", tmp_path)
+
+        # No CUDA, no NVML: every required family, the cuda/nvml ones absent.
+        monkeypatch.setattr(metrics, "read_cuda_memory", lambda: None)
+        monkeypatch.setattr(metrics, "read_nvml_gpus", lambda: [])
+        served = _families(client.get("/metrics").text)
+        for name, kind in contract.items():
+            if classes[name] == "required":
+                assert name in served, name
+                assert served[name].type == kind, name
+            else:
+                assert name not in served, name
+        assert _samples(client.get("/metrics").text)["client_cgroup_cpu_seconds_total"] == pytest.approx(2210.0)
+
+        # CUDA and one NVML card: every contract family with its TYPE, no client_ family beyond it.
+        monkeypatch.setattr(metrics, "read_cuda_memory", lambda: (6442450944.0, 5368709120.0))
+        monkeypatch.setattr(
+            metrics,
+            "read_nvml_gpus",
+            lambda: [
+                metrics.GpuReading(
+                    uuid="GPU-8f1c2d3e-4b5a-6978-8a9b-0c1d2e3f4a5b",
+                    utilization_percent=41.0,
+                    memory_used_bytes=20500000000.0,
+                    memory_total_bytes=34190917632.0,
+                    temperature_celsius=62.0,
+                )
+            ],
+        )
+        served = _families(client.get("/metrics").text)
+        for name, kind in contract.items():
+            assert name in served, name
+            assert served[name].type == kind, name
+        assert {name for name in served if name.startswith("client_")} == {
+            name for name in contract if name.startswith("client_")
+        }
+        for name, family in served.items():
+            if name.startswith("client_gpu_"):
+                assert [set(sample.labels) for sample in family.samples] == [{"uuid"}], name
+
+
+async def _wait_for(predicate, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "condition not reached"
+        await asyncio.sleep(0.005)
 
 
 if __name__ == "__main__":
