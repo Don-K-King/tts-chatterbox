@@ -501,7 +501,8 @@ class TestMetricsEndpoint:
         response = TestClient(app_main.app).get("/metrics", follow_redirects=False)
 
         assert response.status_code == 200
-        assert response.headers["content-type"].startswith("text/plain")
+        # The format a metrics sampler asks for and the other three speech images serve.
+        assert response.headers["content-type"] == "text/plain; version=0.0.4; charset=utf-8"
         samples = _samples(response.text)
         for name in TTS_CACHE_COUNTERS + TTS_REQUEST_SAMPLES:
             assert name in samples, name

@@ -22,7 +22,6 @@ from app.core.aliases import ENDPOINT_ALIASES
 
 try:
     from prometheus_client import (
-        CONTENT_TYPE_LATEST,
         REGISTRY,
         Counter,
         Gauge,
@@ -30,6 +29,7 @@ try:
         generate_latest,
     )
     from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
+    from prometheus_client.exposition import CONTENT_TYPE_PLAIN_0_0_4
 except Exception:  # the torchless unit-test stub of prometheus_client offers only Counter
     PROMETHEUS_AVAILABLE = False
 else:
@@ -458,8 +458,13 @@ class _SynthesisObserver:
 
 
 def metrics_endpoint() -> Response:
-    """Plain def: FastAPI runs it in the threadpool, so NVML reads never block the loop."""
-    return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
+    """Plain def: FastAPI runs it in the threadpool, so NVML reads never block the loop.
+
+    Text format 0.0.4 named explicitly, as the whisper and piper images and the
+    supertonic sidecar serve it: CONTENT_TYPE_LATEST follows the library and reads
+    `version=1.0.0` in prometheus-client 0.26.0 (measured 2026-09-20).
+    """
+    return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_PLAIN_0_0_4)
 
 
 _INSTALLED = False

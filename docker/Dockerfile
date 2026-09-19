@@ -19,7 +19,7 @@ COPY docker/chatterbox-dependencies.txt /tmp/chatterbox-dependencies.txt
 RUN pip install --no-cache-dir -r /tmp/chatterbox-dependencies.txt && \
     pip install --no-cache-dir \
       fastapi uvicorn[standard] pydantic python-dotenv python-multipart \
-      requests psutil pydub sse-starlette prometheus-client \
+      requests psutil pydub sse-starlette prometheus-client==0.26.0 \
       nvidia-ml-py==13.610.43
 
 COPY docker/chatterbox-upstream.txt /tmp/chatterbox-upstream.txt
