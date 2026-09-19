@@ -604,17 +604,23 @@ class TestMetricsEndpoint:
         (tmp_path / "memory.peak").write_text("7300000000\n")
         monkeypatch.setattr(metrics, "CGROUP_ROOT", tmp_path)
 
-        # No CUDA, no NVML: every required family, the cuda/nvml ones absent.
+        # No CUDA, no NVML, cgroup v2 readable: every required and cgroup family,
+        # the cuda/nvml ones absent.
         monkeypatch.setattr(metrics, "read_cuda_memory", lambda: None)
         monkeypatch.setattr(metrics, "read_nvml_gpus", lambda: [])
         served = _families(client.get("/metrics").text)
         for name, kind in contract.items():
-            if classes[name] == "required":
+            if classes[name] in ("required", "cgroup"):
                 assert name in served, name
                 assert served[name].type == kind, name
             else:
                 assert name not in served, name
         assert _samples(client.get("/metrics").text)["client_cgroup_cpu_seconds_total"] == pytest.approx(2210.0)
+
+        # No cgroup v2: the container families are absent, never process values.
+        monkeypatch.setattr(metrics, "CGROUP_ROOT", tmp_path / "absent")
+        assert not [name for name in _families(client.get("/metrics").text) if name.startswith("client_cgroup_")]
+        monkeypatch.setattr(metrics, "CGROUP_ROOT", tmp_path)
 
         # CUDA and one NVML card: every contract family with its TYPE, no client_ family beyond it.
         monkeypatch.setattr(metrics, "read_cuda_memory", lambda: (6442450944.0, 5368709120.0))
