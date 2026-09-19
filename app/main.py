@@ -17,6 +17,7 @@ from app.api.router import api_router
 from app.config import Config
 from app.core.version import get_version
 from app.core.tts_http_logging import log_tts_http_error
+from app.core.metrics import install as install_metrics
 
 
 ascii_art = r"""
@@ -130,6 +131,9 @@ app.add_middleware(
 
 # Include the main router
 app.include_router(api_router)
+
+# GET /metrics for the caller sampler, plus timing of the synthesis routes
+install_metrics(app)
 
 
 # Error handlers

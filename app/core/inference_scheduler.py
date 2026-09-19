@@ -8,8 +8,27 @@ warm-up work to overlap a real ``model.generate`` call.
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from collections import deque
-from typing import Any, Awaitable, Deque, Dict
+from typing import Any, Awaitable, Deque, Dict, Optional, Protocol, Tuple
+
+
+logger = logging.getLogger(__name__)
+
+
+class InferenceObserver(Protocol):
+    """Sees every real ``model.generate`` call; must not raise and must not block."""
+
+    def inference_started(self) -> Any:
+        """Called on the event loop once the slot is granted; returns a token."""
+
+    def inference_finished(
+        self, token: Any, model: Any, result: Any, seconds: float
+    ) -> None:
+        """Called with the start token, the output (None on failure or
+        cancellation) and the wall seconds from submitting the call to its
+        executor thread until that thread was done."""
 
 
 class _Waiter:
@@ -28,6 +47,36 @@ class InferenceScheduler:
         self._active = 0
         self._waiters: Deque[_Waiter] = deque()
         self._state_lock = asyncio.Lock()
+        self._observer: Optional[InferenceObserver] = None
+
+    def set_observer(self, observer: Optional[InferenceObserver]) -> None:
+        """Install (or with None remove) the one observer of real inference."""
+        self._observer = observer
+
+    def _notify_started(self) -> Tuple[Optional[InferenceObserver], Any]:
+        observer = self._observer
+        if observer is None:
+            return None, None
+        try:
+            return observer, observer.inference_started()
+        except Exception:
+            logger.exception("Inference observer failed at start")
+            return None, None
+
+    @staticmethod
+    def _notify_finished(
+        probe: Tuple[Optional[InferenceObserver], Any],
+        model: Any,
+        result: Any,
+        seconds: float,
+    ) -> None:
+        observer, token = probe
+        if observer is None:
+            return
+        try:
+            observer.inference_finished(token, model, result, seconds)
+        except Exception:
+            logger.exception("Inference observer failed at finish")
 
     def get_stats(self) -> Dict[str, int]:
         """Return a non-blocking snapshot suitable for health endpoints."""
@@ -127,6 +176,9 @@ class InferenceScheduler:
             raise
 
         cancelled = False
+        result = None
+        probe = self._notify_started()
+        started = time.perf_counter()
         try:
             executor_future = loop.run_in_executor(
                 None,
@@ -141,6 +193,8 @@ class InferenceScheduler:
                 await self._finish_cancelled_inference(executor_future)
                 result = None
         finally:
+            # Before the release, so the next waiter's start is seen after this finish.
+            self._notify_finished(probe, model, result, time.perf_counter() - started)
             cancelled = (await self._complete_cleanup(self._release())) or cancelled
 
         if cancelled:
@@ -159,3 +213,8 @@ async def run_model_generate(model: Any, **generate_kwargs: Any) -> Any:
 def get_inference_queue_stats() -> Dict[str, int]:
     """Return current process-global inference queue statistics."""
     return _INFERENCE_SCHEDULER.get_stats()
+
+
+def set_inference_observer(observer: Optional[InferenceObserver]) -> None:
+    """Observe every generation of the process-global scheduler (app.core.metrics)."""
+    _INFERENCE_SCHEDULER.set_observer(observer)

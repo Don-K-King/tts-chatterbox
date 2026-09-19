@@ -26,6 +26,8 @@ pydub>=0.25.1
 
 # Metrics and monitoring
 prometheus-client>=0.17.0
+# NVML card figures for /metrics (imported as pynvml)
+nvidia-ml-py==13.610.43
 
 # Testing Dependencies
 requests>=2.28.0
