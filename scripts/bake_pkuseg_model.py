@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Bake the pinned spaCy PKUSEG model into an offline Docker image."""
+"""Bake the pinned spaCy PKUSEG model into an offline Docker image.
+
+The archive comes from a local file - in the image build, the pkuseg-model
+context out of client's artefact store, which fetched it once and verified it.
+This script never downloads; it re-checks size and SHA-256 before trusting it.
+"""
 
 from __future__ import annotations
 
@@ -13,15 +18,12 @@ import re
 import secrets
 import shutil
 import stat
-from urllib import request as urllib_request
 import zipfile
 
 EXPECTED_DISTRIBUTION = "spacy-pkuseg"
 EXPECTED_VERSION = "1.0.1"
-MODEL_URL = (
-    "https://github.com/explosion/spacy-pkuseg/releases/download/"
-    "v0.0.26/spacy_ontonotes.zip"
-)
+# Provenance only: explosion/spacy-pkuseg release v0.0.26, asset spacy_ontonotes.zip.
+MODEL_RELEASE = "spacy-pkuseg v0.0.26 spacy_ontonotes.zip"
 MODEL_SHA256 = "b216e7f92de7ae285aeab8feba2faa8ea8216e5995ff6fb3d391cc8356db1bfe"
 MODEL_SIZE = 34_567_143
 DEFAULT_HOME = Path("/opt/pkuseg")
@@ -31,7 +33,6 @@ REQUIRED_MODEL_FILES = (
     "features.msgpack",
     "weights.npz",
 )
-DOWNLOAD_TIMEOUT_SECONDS = 120
 COPY_CHUNK_SIZE = 1024 * 1024
 
 
@@ -165,7 +166,7 @@ def _fsync_directory(path: Path) -> None:
         os.close(fd)
 
 
-def _download_archive(path: Path) -> None:
+def _copy_archive(source: Path, path: Path) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
@@ -176,7 +177,7 @@ def _download_archive(path: Path) -> None:
         fd = os.open(temp_path, flags, 0o644)
     except OSError as exc:
         raise PkusegBakeError(
-            f"Cannot create exclusive PKUSEG download temp: {temp_path}"
+            f"Cannot create exclusive PKUSEG copy temp: {temp_path}"
         ) from exc
 
     digest = hashlib.sha256()
@@ -184,15 +185,13 @@ def _download_archive(path: Path) -> None:
     try:
         with os.fdopen(fd, "wb") as output:
             fd = -1
-            with urllib_request.urlopen(
-                MODEL_URL,
-                timeout=DOWNLOAD_TIMEOUT_SECONDS,
-            ) as response:
-                while chunk := response.read(COPY_CHUNK_SIZE):
+            source_fd = _open_regular_readonly(source, "PKUSEG source archive")
+            with os.fdopen(source_fd, "rb") as source_file:
+                while chunk := source_file.read(COPY_CHUNK_SIZE):
                     size += len(chunk)
                     if size > MODEL_SIZE:
                         raise PkusegBakeError(
-                            f"PKUSEG download exceeds expected size {MODEL_SIZE}"
+                            f"PKUSEG source archive exceeds expected size {MODEL_SIZE}"
                         )
                     digest.update(chunk)
                     output.write(chunk)
@@ -202,11 +201,11 @@ def _download_archive(path: Path) -> None:
             raise PkusegBakeError(
                 f"PKUSEG model size mismatch: expected {MODEL_SIZE}, got {size}"
             )
-        downloaded_hash = digest.hexdigest()
-        if downloaded_hash != MODEL_SHA256:
+        copied_hash = digest.hexdigest()
+        if copied_hash != MODEL_SHA256:
             raise PkusegBakeError(
                 f"PKUSEG model SHA-256 mismatch: expected {MODEL_SHA256}, "
-                f"got {downloaded_hash}"
+                f"got {copied_hash}"
             )
         os.replace(temp_path, path)
         _fsync_directory(path.parent)
@@ -216,7 +215,7 @@ def _download_archive(path: Path) -> None:
         temp_path.unlink(missing_ok=True)
         if isinstance(exc, PkusegBakeError):
             raise
-        raise PkusegBakeError(f"Cannot download PKUSEG model from {MODEL_URL}") from exc
+        raise PkusegBakeError(f"Cannot copy PKUSEG model from {source}") from exc
 
 
 def _safe_member_parts(member: zipfile.ZipInfo) -> tuple[str, ...]:
@@ -489,8 +488,14 @@ def _extract_archive(
         shutil.rmtree(staging_root, ignore_errors=True)
 
 
-def bake_pkuseg_model(home: Path | str = DEFAULT_HOME) -> Path:
-    """Validate the pinned package and bake its model for offline startup."""
+def bake_pkuseg_model(
+    home: Path | str = DEFAULT_HOME,
+    archive_source: Path | str | None = None,
+) -> Path:
+    """Validate the pinned package and bake its model for offline startup.
+
+    ``archive_source`` is copied into ``home`` when ``home`` holds no archive yet.
+    """
     _validate_installed_distribution()
     home_path = Path(home)
     _ensure_real_directory(home_path)
@@ -500,7 +505,13 @@ def bake_pkuseg_model(home: Path | str = DEFAULT_HOME) -> Path:
     try:
         archive_path.lstat()
     except FileNotFoundError:
-        _download_archive(archive_path)
+        if archive_source is None:
+            raise PkusegBakeError(
+                f"No {ARCHIVE_NAME} in {home_path} and no --archive given: the image "
+                "build passes it as the pkuseg-model context from the build host's artefact "
+                "store"
+            ) from None
+        _copy_archive(Path(archive_source), archive_path)
     except OSError as exc:
         raise PkusegBakeError(f"Cannot inspect PKUSEG archive: {archive_path}") from exc
     with _open_validated_archive(archive_path) as archive:
@@ -519,8 +530,9 @@ def bake_pkuseg_model(home: Path | str = DEFAULT_HOME) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, default=DEFAULT_HOME)
+    parser.add_argument("--archive", type=Path, default=None)
     args = parser.parse_args()
-    model_dir = bake_pkuseg_model(args.home)
+    model_dir = bake_pkuseg_model(args.home, args.archive)
     print(f"Baked offline PKUSEG model in {model_dir}")
 
 

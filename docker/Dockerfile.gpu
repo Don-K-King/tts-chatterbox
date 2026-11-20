@@ -1,4 +1,12 @@
 # syntax=docker/dockerfile:1.7
+# Placeholders for the artefact-store contexts. The build host's build script
+# passes chatterbox-model
+# (ResembleAI/chatterbox at the revision below) and pkuseg-model (the PKUSEG
+# archive), both fetched once and sha256-verified by its tools/artifact-store.
+# Without them these empty stages stand in and the bake steps stop with that hint.
+FROM scratch AS chatterbox-model
+FROM scratch AS pkuseg-model
+
 FROM nvidia/cuda:12.8.1-runtime-ubuntu22.04
 
 ENV PYTHONUNBUFFERED=1
@@ -35,18 +43,19 @@ RUN python /usr/local/bin/patch_chatterbox_metadata.py
 RUN pip check
 
 COPY scripts/bake_pkuseg_model.py /usr/local/bin/bake_pkuseg_model.py
-RUN python /usr/local/bin/bake_pkuseg_model.py
+RUN --mount=type=bind,from=pkuseg-model,target=/store/pkuseg \
+    python /usr/local/bin/bake_pkuseg_model.py --archive /store/pkuseg/spacy_ontonotes.zip
 
 COPY scripts/bake_chatterbox_v3.py /usr/local/bin/bake_chatterbox_v3.py
 ARG BAKE_CHATTERBOX_MODEL=true
 # HF revision: 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18
 # t3_mtl23ls_v3.safetensors SHA-256: 5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953
-RUN --mount=type=secret,id=hf_token,required=false \
+RUN --mount=type=bind,from=chatterbox-model,target=/store/chatterbox \
     /bin/bash -c 'set -euo pipefail; \
       mkdir -p /opt/chatterbox-models/v3; \
       if [ "${BAKE_CHATTERBOX_MODEL}" = "true" ]; then \
-        if [ -s /run/secrets/hf_token ]; then export HF_TOKEN="$(cat /run/secrets/hf_token)"; fi; \
         python /usr/local/bin/bake_chatterbox_v3.py \
+          --source-dir /store/chatterbox \
           --local-dir /opt/chatterbox-models/v3 \
           --revision 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18 \
           --expected-sha256 5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953; \

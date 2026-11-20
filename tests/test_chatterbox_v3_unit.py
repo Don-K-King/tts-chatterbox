@@ -148,6 +148,13 @@ def _configure_pkuseg_bake(monkeypatch, baker, archive_bytes):
     )
 
 
+def _store_archive(tmp_path: Path, archive_bytes: bytes) -> Path:
+    source = tmp_path / "store" / "spacy_ontonotes.zip"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(archive_bytes)
+    return source
+
+
 def _write_fake_distribution(
     tmp_path: Path,
     *,
@@ -418,7 +425,11 @@ def test_every_dockerfile_pins_code_model_hash_and_offline_runtime():
         ), dockerfile.name
         assert "--no-deps -r /tmp/chatterbox-upstream.txt" in content, dockerfile.name
         assert "BAKE_CHATTERBOX_MODEL" in content, dockerfile.name
-        assert "type=secret,id=hf_token" in content, dockerfile.name
+        assert "id=hf_token" not in content, dockerfile.name
+        assert "huggingface.co" not in content, dockerfile.name
+        assert "FROM scratch AS chatterbox-model" in content, dockerfile.name
+        assert "--mount=type=bind,from=chatterbox-model,target=/store/chatterbox" in content, dockerfile.name
+        assert "--source-dir /store/chatterbox" in content, dockerfile.name
         assert "ARG HF_TOKEN" not in content, dockerfile.name
         assert "ENV HF_TOKEN" not in content, dockerfile.name
         assert MODEL_REVISION in content, dockerfile.name
@@ -446,54 +457,62 @@ def test_pkuseg_bake_constants_are_immutable():
 
     assert baker.EXPECTED_DISTRIBUTION == "spacy-pkuseg"
     assert baker.EXPECTED_VERSION == "1.0.1"
-    assert baker.MODEL_URL == PKUSEG_MODEL_URL
+    assert baker.MODEL_RELEASE == "spacy-pkuseg v0.0.26 spacy_ontonotes.zip"
+    assert not hasattr(baker, "MODEL_URL")
     assert baker.MODEL_SHA256 == PKUSEG_MODEL_SHA256
     assert baker.MODEL_SIZE == PKUSEG_MODEL_SIZE
     assert baker.DEFAULT_HOME == Path("/opt/pkuseg")
 
 
-def test_pkuseg_bake_downloads_validates_and_extracts(monkeypatch, tmp_path):
+def test_pkuseg_bake_copies_validates_and_extracts(monkeypatch, tmp_path):
     baker = _pkuseg_bake_module()
     archive_bytes = _pkuseg_archive()
     _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
-    requested_urls = []
-
-    def open_archive(url, *, timeout):
-        requested_urls.append((url, timeout))
-        return io.BytesIO(archive_bytes)
-
-    monkeypatch.setattr(baker.urllib_request, "urlopen", open_archive)
     home = tmp_path / "pkuseg"
 
-    result = baker.bake_pkuseg_model(home)
+    result = baker.bake_pkuseg_model(home, _store_archive(tmp_path, archive_bytes))
 
     assert result == home / "spacy_ontonotes"
-    assert requested_urls == [(PKUSEG_MODEL_URL, baker.DOWNLOAD_TIMEOUT_SECONDS)]
     assert (home / "spacy_ontonotes.zip").read_bytes() == archive_bytes
     assert (result / "features.msgpack").read_bytes() == b"features"
     assert (result / "weights.npz").read_bytes() == b"weights"
     assert not list(home.glob(".*.tmp"))
 
 
-def test_pkuseg_bake_is_idempotent_without_second_download(monkeypatch, tmp_path):
+def test_pkuseg_bake_is_idempotent_and_needs_no_second_source(monkeypatch, tmp_path):
     baker = _pkuseg_bake_module()
     archive_bytes = _pkuseg_archive()
     _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
-    downloads = 0
-
-    def open_archive(url, *, timeout):
-        nonlocal downloads
-        downloads += 1
-        return io.BytesIO(archive_bytes)
-
-    monkeypatch.setattr(baker.urllib_request, "urlopen", open_archive)
     home = tmp_path / "pkuseg"
 
-    first = baker.bake_pkuseg_model(home)
+    first = baker.bake_pkuseg_model(home, _store_archive(tmp_path, archive_bytes))
     second = baker.bake_pkuseg_model(home)
 
     assert first == second == home / "spacy_ontonotes"
-    assert downloads == 1
+
+
+def test_pkuseg_bake_without_archive_names_the_store_and_never_downloads(monkeypatch, tmp_path):
+    baker = _pkuseg_bake_module()
+    _configure_pkuseg_bake(monkeypatch, baker, _pkuseg_archive())
+
+    with pytest.raises(baker.PkusegBakeError, match="pkuseg-model context"):
+        baker.bake_pkuseg_model(tmp_path / "pkuseg")
+
+    source = (ROOT / "scripts/bake_pkuseg_model.py").read_text(encoding="utf-8")
+    assert "urllib" not in source and "https://" not in source
+
+
+@pytest.mark.parametrize("payload", (b"short", None))
+def test_pkuseg_bake_rejects_a_source_of_wrong_size_or_content(monkeypatch, tmp_path, payload):
+    baker = _pkuseg_bake_module()
+    archive_bytes = _pkuseg_archive()
+    _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
+    wrong = payload if payload is not None else b"X" * len(archive_bytes)
+
+    with pytest.raises(baker.PkusegBakeError, match="size|SHA-256"):
+        baker.bake_pkuseg_model(tmp_path / "pkuseg", _store_archive(tmp_path, wrong))
+
+    assert not (tmp_path / "pkuseg/spacy_ontonotes.zip").exists()
 
 
 @pytest.mark.parametrize("filename", ("features.msgpack", "weights.npz"))
@@ -505,23 +524,13 @@ def test_pkuseg_bake_rejects_same_size_tampered_extracted_member(
     baker = _pkuseg_bake_module()
     archive_bytes = _pkuseg_archive()
     _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
-    downloads = 0
-
-    def open_archive(url, *, timeout):
-        nonlocal downloads
-        downloads += 1
-        return io.BytesIO(archive_bytes)
-
-    monkeypatch.setattr(baker.urllib_request, "urlopen", open_archive)
     home = tmp_path / "pkuseg"
-    model_dir = baker.bake_pkuseg_model(home)
+    model_dir = baker.bake_pkuseg_model(home, _store_archive(tmp_path, archive_bytes))
     extracted_file = model_dir / filename
     extracted_file.write_bytes(b"X" * extracted_file.stat().st_size)
 
     with pytest.raises(baker.PkusegBakeError, match="content|SHA-256"):
         baker.bake_pkuseg_model(home)
-
-    assert downloads == 1
 
 
 def test_pkuseg_bake_rejects_member_replaced_after_its_content_check(
@@ -531,13 +540,8 @@ def test_pkuseg_bake_rejects_member_replaced_after_its_content_check(
     baker = _pkuseg_bake_module()
     archive_bytes = _pkuseg_archive()
     _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
-    monkeypatch.setattr(
-        baker.urllib_request,
-        "urlopen",
-        lambda url, *, timeout: io.BytesIO(archive_bytes),
-    )
     home = tmp_path / "pkuseg"
-    model_dir = baker.bake_pkuseg_model(home)
+    model_dir = baker.bake_pkuseg_model(home, _store_archive(tmp_path, archive_bytes))
     features_path = model_dir / "features.msgpack"
     external_path = tmp_path / "external.msgpack"
     external_path.write_bytes(b"external")
@@ -582,14 +586,12 @@ def test_pkuseg_bake_rejects_wrong_distribution_or_version(
         "distributions",
         lambda: [distribution],
     )
-    monkeypatch.setattr(
-        baker.urllib_request,
-        "urlopen",
-        lambda *args, **kwargs: pytest.fail("download must not start"),
-    )
+    source = _store_archive(tmp_path, _pkuseg_archive())
 
     with pytest.raises(baker.PkusegBakeError, match="distribution|version"):
-        baker.bake_pkuseg_model(tmp_path / "pkuseg")
+        baker.bake_pkuseg_model(tmp_path / "pkuseg", source)
+
+    assert not (tmp_path / "pkuseg/spacy_ontonotes.zip").exists()
 
 
 def _unsafe_pkuseg_member(kind):
@@ -615,14 +617,9 @@ def test_pkuseg_bake_rejects_unsafe_zip_members(monkeypatch, tmp_path, kind):
         )
     )
     _configure_pkuseg_bake(monkeypatch, baker, archive_bytes)
-    monkeypatch.setattr(
-        baker.urllib_request,
-        "urlopen",
-        lambda url, *, timeout: io.BytesIO(archive_bytes),
-    )
 
     with pytest.raises(baker.PkusegBakeError, match="ZIP|member|regular"):
-        baker.bake_pkuseg_model(tmp_path / "pkuseg")
+        baker.bake_pkuseg_model(tmp_path / "pkuseg", _store_archive(tmp_path, archive_bytes))
 
     assert not (tmp_path / "pkuseg-escape").exists()
     assert not (tmp_path / "pkuseg/spacy_ontonotes").exists()
@@ -637,7 +634,10 @@ def test_every_dockerfile_bakes_pkuseg_before_runtime():
         bake_copy = content.index(
             "COPY scripts/bake_pkuseg_model.py " "/usr/local/bin/bake_pkuseg_model.py"
         )
-        bake_run = content.index("RUN python /usr/local/bin/bake_pkuseg_model.py")
+        bake_run = content.index(
+            "RUN --mount=type=bind,from=pkuseg-model,target=/store/pkuseg \\\n"
+            "    python /usr/local/bin/bake_pkuseg_model.py --archive /store/pkuseg/spacy_ontonotes.zip"
+        )
         runtime_copy = content.index("COPY app/ ./app/")
         command = content.index("CMD [")
 
@@ -657,17 +657,58 @@ def test_pkuseg_offline_fix_does_not_patch_runtime_sources():
         assert "PKUSEG_HOME" not in content, source_path
 
 
-def test_model_bake_script_uses_exact_snapshot_and_allowlist():
+def _model_bake_module():
+    spec = importlib.util.spec_from_file_location(
+        "bake_chatterbox_v3_under_test", ROOT / "scripts/bake_chatterbox_v3.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_model_bake_script_pins_the_snapshot_and_never_downloads():
+    baker = _model_bake_module()
     source = (ROOT / "scripts/bake_chatterbox_v3.py").read_text(encoding="utf-8")
 
-    assert "snapshot_download(" in source
-    assert 'repo_id="ResembleAI/chatterbox"' in source
-    assert f'revision="{MODEL_REVISION}"' in source
-    assert "local_dir=model_dir" in source
-    for filename in REQUIRED_MODEL_FILES:
-        assert repr(filename) in source or f'"{filename}"' in source
-    assert MODEL_SHA256 in source
-    assert "HF_TOKEN" in source
+    assert baker.MODEL_REPO == "ResembleAI/chatterbox"
+    assert baker.MODEL_REVISION == MODEL_REVISION
+    assert baker.MODEL_SHA256 == MODEL_SHA256
+    assert set(baker.REQUIRED_FILES) == REQUIRED_MODEL_FILES
+    assert "snapshot_download" not in source
+    assert "huggingface_hub" not in source
+    assert "HF_TOKEN" not in source
+
+
+def _model_store(tmp_path: Path, v3_payload: bytes) -> Path:
+    store = tmp_path / "store"
+    store.mkdir()
+    for name in REQUIRED_MODEL_FILES:
+        (store / name).write_bytes(v3_payload if name == MODEL_FILE else name.encode())
+    return store
+
+
+def test_model_bake_copies_every_file_and_checks_the_copied_weight(monkeypatch, tmp_path):
+    baker = _model_bake_module()
+    monkeypatch.setattr(baker, "MODEL_SHA256", hashlib.sha256(b"v3").hexdigest())
+    target = tmp_path / "v3"
+
+    baker.bake(target, _model_store(tmp_path, b"v3"))
+
+    assert {p.name for p in target.iterdir()} == REQUIRED_MODEL_FILES
+    assert (target / MODEL_FILE).read_bytes() == b"v3"
+
+
+def test_model_bake_rejects_a_wrong_weight_and_a_missing_file(tmp_path):
+    baker = _model_bake_module()
+    store = _model_store(tmp_path, b"not the pinned weight")
+
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+        baker.bake(tmp_path / "v3", store)
+
+    (store / "s3gen.pt").unlink()
+    with pytest.raises(RuntimeError, match="chatterbox-model context lacks s3gen.pt"):
+        baker.bake(tmp_path / "v3b", store)
 
 
 @pytest.mark.parametrize(
