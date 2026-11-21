@@ -32,7 +32,7 @@
 🐳 **Docker Ready** - Full containerization with persistent voice storage
 ⚙️ **Configurable** - Extensive environment variable configuration
 🎛️ **Parameter Control** - Real-time adjustment of speech characteristics
-📚 **Auto Documentation** - Interactive API docs at `/docs` and `/redoc`
+📚 **No CDN documentation pages** - `/docs` and `/redoc` are off: they load Swagger UI and ReDoc from a CDN, and the service runs without internet
 🔧 **Type Safety** - Full Pydantic validation for requests and responses
 🧠 **Memory Management** - Advanced memory monitoring and automatic cleanup
 
@@ -359,7 +359,7 @@ curl -X POST http://localhost:4123/v1/audio/speech \
 
 - 🎯 **Language Auto-Detection** - Voices store language metadata, automatically used in generation
 - 🌐 **No API Changes** - Maintains OpenAI compatibility, language determined from voice metadata
-- 🔄 **Configurable** - Enable/disable with `USE_MULTILINGUAL_MODEL` environment variable
+- 🔒 **Offline only** - The baked multilingual V3 model is the only one; the English-only model (a Hugging Face download) is not offered
 - 📚 **Voice Library Integration** - Language badges and filtering in web UI
 - 🧠 **Smart Fallback** - Defaults to English for backward compatibility
 
@@ -617,7 +617,6 @@ Key environment variables (see the example files for full list):
 | Variable                 | Default              | Description                    |
 | ------------------------ | -------------------- | ------------------------------ |
 | `PORT`                   | `4123`               | API server port                |
-| `USE_MULTILINGUAL_MODEL` | `true`               | Enable 23-language support     |
 | `EXAGGERATION`           | `0.5`                | Emotion intensity (0.25-2.0)   |
 | `CFG_WEIGHT`             | `0.5`                | Pace control (0.0-1.0)         |
 | `TEMPERATURE`            | `0.8`                | Sampling randomness (0.05-5.0) |
@@ -698,8 +697,6 @@ docker compose -f docker/docker-compose.gpu.yml up -d
 | `/status/statistics`          | GET    | Processing statistics                                               |
 | `/status/history`             | GET    | Recent request history                                              |
 | `/info`                       | GET    | Complete API information                                            |
-| `/docs`                       | GET    | Interactive API documentation                                       |
-| `/redoc`                      | GET    | Alternative API documentation                                       |
 
 ## Parameters Reference
 
@@ -1109,7 +1106,7 @@ curl http://localhost:4123/openapi.json
 ### FastAPI Development Features
 
 - **Auto-reload**: Use `--reload` flag for development
-- **Interactive docs**: Visit `/docs` for live API testing
+- **API schema**: `/openapi.json` (the CDN-backed `/docs` and `/redoc` pages are off)
 - **Type hints**: Full IDE support with Pydantic models
 - **Validation**: Automatic request/response validation
 - **Modular structure**: Easy to extend and maintain

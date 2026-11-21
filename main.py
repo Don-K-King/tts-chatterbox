@@ -17,7 +17,6 @@ def main():
         Config.validate()
         print(f"Starting Chatterbox TTS API server...")
         print(f"Server will run on http://{Config.HOST}:{Config.PORT}")
-        print(f"API documentation available at http://{Config.HOST}:{Config.PORT}/docs")
         
         uvicorn.run(
             "app.main:app",

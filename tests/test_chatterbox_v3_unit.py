@@ -403,6 +403,9 @@ def test_core_loader_does_not_use_multilingual_from_pretrained():
     assert "load_multilingual_model" in source
     assert "ChatterboxMultilingualTTS.from_pretrained" not in source
     assert "snapshot_download" not in source
+    assert "ChatterboxTTS.from_pretrained(" not in source
+    assert "from chatterbox.tts import" not in source
+    assert "USE_MULTILINGUAL_MODEL" not in (ROOT / "app/config.py").read_text(encoding="utf-8")
 
 
 def test_core_model_info_exposes_v3_provenance_fields_additively():
@@ -435,8 +438,40 @@ def test_every_dockerfile_pins_code_model_hash_and_offline_runtime():
         assert MODEL_REVISION in content, dockerfile.name
         assert MODEL_SHA256 in content, dockerfile.name
         assert "/opt/chatterbox-models/v3" in content, dockerfile.name
-        assert "HF_HUB_OFFLINE=1" in content, dockerfile.name
-        assert "TRANSFORMERS_OFFLINE=1" in content, dockerfile.name
+        for switch in (
+            "ENV HF_HUB_OFFLINE=1",
+            "ENV TRANSFORMERS_OFFLINE=1",
+            "ENV HF_DATASETS_OFFLINE=1",
+            "ENV HF_HUB_DISABLE_TELEMETRY=1",
+            "ENV DO_NOT_TRACK=1",
+        ):
+            assert switch in content, (dockerfile.name, switch)
+
+
+def test_the_package_forces_every_hugging_face_offline_switch(monkeypatch):
+    import importlib
+
+    import app
+
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    monkeypatch.setenv("HF_HUB_DISABLE_TELEMETRY", "0")
+    importlib.reload(app)
+    for name in (
+        "HF_HUB_OFFLINE",
+        "TRANSFORMERS_OFFLINE",
+        "HF_DATASETS_OFFLINE",
+        "HF_HUB_DISABLE_TELEMETRY",
+        "DO_NOT_TRACK",
+    ):
+        assert os.environ[name] == "1", name
+
+
+def test_no_cdn_documentation_pages_and_no_web_font_fetch():
+    main_source = (ROOT / "app/main.py").read_text(encoding="utf-8")
+    assert "docs_url=None" in main_source
+    assert "redoc_url=None" in main_source
+    index_html = (ROOT / "frontend/index.html").read_text(encoding="utf-8")
+    assert not re.search(r"(?:href|src)=\"(?:https?:)?//", index_html)
 
 
 def test_docker_dependencies_pin_spacy_pkuseg_exactly():

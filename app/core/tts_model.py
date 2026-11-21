@@ -10,7 +10,6 @@ from app.patches import ensure_headless_tqdm_defaults
 
 ensure_headless_tqdm_defaults()
 
-from chatterbox.tts import ChatterboxTTS
 from app.core.chatterbox_v3 import MODEL_PROVENANCE, load_multilingual_model
 from app.core.inference_scheduler import run_model_generate
 from app.core.mtl import SUPPORTED_LANGUAGES
@@ -83,8 +82,9 @@ async def initialize_model():
         print(f"Device: {_device}")
         print(f"Voice sample: {Config.VOICE_SAMPLE_PATH}")
         print(f"Model cache: {Config.MODEL_CACHE_DIR}")
-        if Config.USE_MULTILINGUAL_MODEL:
-            print(f"Chatterbox V3 model directory: {Config.CHATTERBOX_MODEL_DIR}")
+        print(f"Chatterbox V3 model directory: {Config.CHATTERBOX_MODEL_DIR}")
+        if os.getenv("USE_MULTILINGUAL_MODEL", "true").strip().lower() != "true":
+            print("USE_MULTILINGUAL_MODEL is ignored: only the baked multilingual V3 model loads")
         
         _initialization_progress = "Creating model cache directory..."
         # Ensure model cache directory exists
@@ -121,34 +121,22 @@ async def initialize_model():
             if original_load_file:
                 safetensors.torch.load_file = force_cpu_load_file
         
-        # Determine if we should use multilingual model
-        use_multilingual = Config.USE_MULTILINGUAL_MODEL
-        
+        # Only the baked multilingual V3 weights load. The standard English model
+        # (ChatterboxTTS.from_pretrained) is not offered: it downloads from
+        # huggingface.co, and the running service opens no internet connection.
         _initialization_progress = "Loading TTS model (this may take a while)..."
-        # Initialize model with run_in_executor for non-blocking
         loop = asyncio.get_event_loop()
-        
-        if use_multilingual:
-            print(f"Loading Chatterbox Multilingual TTS model...")
-            _model = await loop.run_in_executor(
-                None,
-                lambda: load_multilingual_model(
-                    model_dir=Config.CHATTERBOX_MODEL_DIR,
-                    device=_device,
-                )
+        print(f"Loading Chatterbox Multilingual TTS model...")
+        _model = await loop.run_in_executor(
+            None,
+            lambda: load_multilingual_model(
+                model_dir=Config.CHATTERBOX_MODEL_DIR,
+                device=_device,
             )
-            _is_multilingual = True
-            _supported_languages = SUPPORTED_LANGUAGES.copy()
-            print(f"✓ Multilingual model initialized with {len(_supported_languages)} languages")
-        else:
-            print(f"Loading standard Chatterbox TTS model...")
-            _model = await loop.run_in_executor(
-                None, 
-                lambda: ChatterboxTTS.from_pretrained(device=_device)
-            )
-            _is_multilingual = False
-            _supported_languages = {"en": "English"}  # Standard model only supports English
-            print(f"✓ Standard model initialized (English only)")
+        )
+        _is_multilingual = True
+        _supported_languages = SUPPORTED_LANGUAGES.copy()
+        print(f"✓ Multilingual model initialized with {len(_supported_languages)} languages")
         
         _initialization_progress = "Warming up model..."
         print("Starting model warm-up...")

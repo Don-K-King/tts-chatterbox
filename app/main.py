@@ -108,8 +108,10 @@ app = FastAPI(
     title="Chatterbox TTS API",
     description="REST API for Chatterbox TTS with OpenAI-compatible endpoints",
     version=get_version(),
-    docs_url="/docs",
-    redoc_url="/redoc",
+    # No /docs or /redoc: FastAPI's pages load Swagger UI and ReDoc from a CDN,
+    # and the running service opens no internet connection.
+    docs_url=None,
+    redoc_url=None,
     lifespan=lifespan
 )
 

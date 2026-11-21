@@ -55,8 +55,6 @@ class Config:
     LONG_TEXT_JOB_RETENTION_DAYS = int(os.getenv('LONG_TEXT_JOB_RETENTION_DAYS', 7))
     LONG_TEXT_MAX_CONCURRENT_JOBS = int(os.getenv('LONG_TEXT_MAX_CONCURRENT_JOBS', 3))
 
-    # Multilingual model settings
-    USE_MULTILINGUAL_MODEL = os.getenv('USE_MULTILINGUAL_MODEL', 'true').lower() == 'true'
 
     # Conversation caching and prompts
     VOICE_PROMPT_CACHE_SIZE = int(os.getenv('VOICE_PROMPT_CACHE_SIZE', 32))

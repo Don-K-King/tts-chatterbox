@@ -277,7 +277,6 @@ def _configure_lightweight_model_initialization(monkeypatch, model: object) -> N
     monkeypatch.setattr(tts_model, "detect_device", lambda: "cuda")
     monkeypatch.setattr(tts_model.os.path, "exists", lambda _path: True)
     monkeypatch.setattr(tts_model.os, "makedirs", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(tts_model.Config, "USE_MULTILINGUAL_MODEL", True)
     monkeypatch.setattr(
         tts_model,
         "load_multilingual_model",
