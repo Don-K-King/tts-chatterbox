@@ -140,18 +140,15 @@ class TestHealthEndpoints:
         assert "data" in data or "models" in data
         
     def test_api_documentation_endpoints(self, api_client):
-        """Test that FastAPI documentation is available"""
-        # Test OpenAPI schema
+        """The schema is served; the CDN-backed Swagger UI and ReDoc pages are off"""
         response = api_client.get("/openapi.json")
         assert response.status_code == 200
-        
-        # Test Swagger UI
-        response = api_client.get("/docs")
-        assert response.status_code == 200
-        
-        # Test ReDoc
-        response = api_client.get("/redoc")
-        assert response.status_code == 200
+
+        # Both pages load their assets from cdn.jsdelivr.net, and the running
+        # service opens no internet connection.
+        for page in ("/docs", "/redoc"):
+            response = api_client.get(page)
+            assert response.status_code == 404, f"{page} answered {response.status_code}"
 
 
 class TestTextToSpeechJSON:
