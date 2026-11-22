@@ -1,0 +1,9 @@
+# Intent of the CPU images (Dockerfile.cpu, Dockerfile.uv): the torch family
+# from the PyTorch CPU index, everything else from PyPI. chatterbox-tts itself
+# is not here - it pins torch 2.6.0, so it installs with --no-deps from
+# chatterbox-upstream.txt and scripts/patch_chatterbox_metadata.py aligns it.
+torch==2.7.0+cpu
+torchvision==0.22.0+cpu
+torchaudio==2.7.0+cpu
+-r chatterbox-dependencies.txt
+-r requirements-service.in

@@ -1,1 +1,3 @@
-chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2
+# The pinned chatterbox commit as a source archive from client's artefact store
+# (item chatterbox-src, mounted at /store/chatterbox-src), never from GitHub.
+chatterbox-tts @ file:///store/chatterbox-src/chatterbox-5de7a54aa4e5e2baadb0182dde554908b48b85c2.tar.gz --hash=sha256:003f8c85dcfeb2d91b3a6f97f43b74703d15131e987dfabb7f3d9aee7c0da2cf

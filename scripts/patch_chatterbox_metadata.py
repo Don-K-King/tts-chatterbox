@@ -30,8 +30,12 @@ from typing import Any, NamedTuple
 
 from packaging.requirements import InvalidRequirement, Requirement
 
-UPSTREAM_URL = "https://github.com/resemble-ai/chatterbox.git"
 UPSTREAM_COMMIT = "5de7a54aa4e5e2baadb0182dde554908b48b85c2"
+# The images install chatterbox-tts from this source archive of the commit
+# (client's artefact-store item chatterbox-src, mounted as a build context) via
+# docker/chatterbox-upstream.txt, never from GitHub.
+UPSTREAM_ARCHIVE_URL = f"file:///store/chatterbox-src/chatterbox-{UPSTREAM_COMMIT}.tar.gz"
+UPSTREAM_ARCHIVE_SHA256 = "003f8c85dcfeb2d91b3a6f97f43b74703d15131e987dfabb7f3d9aee7c0da2cf"
 EXPECTED_NAME = "chatterbox-tts"
 EXPECTED_VERSION = "0.1.7"
 EXPECTED_METADATA_VERSION = "2.4"
@@ -250,34 +254,32 @@ def _read_direct_url(path: Path, raw_content: bytes) -> dict[str, Any]:
 
 
 def _validate_direct_url(direct_url: dict[str, Any], path: Path) -> None:
-    if set(direct_url) != {"url", "vcs_info"}:
+    """Provenance is the pinned source archive. pip records its sha256 under
+    archive_info; uv records an empty archive_info (measured, uv 0.13.5) - its
+    --require-hashes install has checked the same sha256 by then."""
+    if set(direct_url) != {"url", "archive_info"}:
         raise MetadataPatchError(
             f"Unexpected top-level direct_url.json keys in {path}: "
             f"{sorted(direct_url)}"
         )
-    vcs_info = direct_url.get("vcs_info")
-    if not isinstance(vcs_info, dict):
-        raise MetadataPatchError(f"Missing VCS provenance in {path}")
-    if set(vcs_info) != {"vcs", "commit_id", "requested_revision"}:
+    if direct_url.get("url") != UPSTREAM_ARCHIVE_URL:
         raise MetadataPatchError(
-            f"Unexpected vcs_info keys in {path}: {sorted(vcs_info)}"
+            f"Unexpected Chatterbox archive URL in {path}: {direct_url.get('url')!r}"
         )
-    if direct_url.get("url") != UPSTREAM_URL:
+    archive_info = direct_url.get("archive_info")
+    if not isinstance(archive_info, dict):
+        raise MetadataPatchError(f"Missing archive provenance in {path}")
+    if not set(archive_info) <= {"hash", "hashes"}:
         raise MetadataPatchError(
-            f"Unexpected Chatterbox Git URL in {path}: {direct_url.get('url')!r}"
+            f"Unexpected archive_info keys in {path}: {sorted(archive_info)}"
         )
-    if vcs_info.get("vcs") != "git":
+    if "hash" in archive_info and archive_info["hash"] != f"sha256={UPSTREAM_ARCHIVE_SHA256}":
         raise MetadataPatchError(
-            f"Unexpected Chatterbox VCS in {path}: {vcs_info.get('vcs')!r}"
+            f"Unexpected Chatterbox archive hash in {path}: {archive_info['hash']!r}"
         )
-    if vcs_info.get("commit_id") != UPSTREAM_COMMIT:
+    if "hashes" in archive_info and archive_info["hashes"] != {"sha256": UPSTREAM_ARCHIVE_SHA256}:
         raise MetadataPatchError(
-            f"Unexpected Chatterbox commit in {path}: " f"{vcs_info.get('commit_id')!r}"
-        )
-    if vcs_info.get("requested_revision") != UPSTREAM_COMMIT:
-        raise MetadataPatchError(
-            f"Unexpected requested Chatterbox revision in {path}: "
-            f"{vcs_info.get('requested_revision')!r}"
+            f"Unexpected Chatterbox archive hashes in {path}: {archive_info['hashes']!r}"
         )
 
 

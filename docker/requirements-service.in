@@ -1,0 +1,14 @@
+# The API service's own packages, beside the ones chatterbox-tts declares
+# (chatterbox-dependencies.txt). Intent only: the images install the locks
+# requirements-cpu.txt / requirements-gpu.txt compiled from it.
+fastapi
+uvicorn[standard]
+pydantic
+python-dotenv
+python-multipart
+requests
+psutil
+pydub
+sse-starlette
+prometheus-client==0.26.0
+nvidia-ml-py==13.610.43

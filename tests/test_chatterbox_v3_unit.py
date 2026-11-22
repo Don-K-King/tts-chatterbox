@@ -21,6 +21,17 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILES = tuple(sorted((ROOT / "docker").glob("Dockerfile*")))
 UPSTREAM_COMMIT = "5de7a54aa4e5e2baadb0182dde554908b48b85c2"
+UPSTREAM_ARCHIVE_SHA256 = "003f8c85dcfeb2d91b3a6f97f43b74703d15131e987dfabb7f3d9aee7c0da2cf"
+UPSTREAM_ARCHIVE_URL = f"file:///store/chatterbox-src/chatterbox-{UPSTREAM_COMMIT}.tar.gz"
+# Dockerfile -> the lock it installs (CPU torch or CUDA 12.8 torch).
+DOCKERFILE_LOCKS = {
+    "Dockerfile.cpu": "cpu",
+    "Dockerfile.uv": "cpu",
+    "Dockerfile": "gpu",
+    "Dockerfile.gpu": "gpu",
+    "Dockerfile.uv.gpu": "gpu",
+    "Dockerfile.blackwell": "gpu",
+}
 MODEL_REVISION = "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18"
 MODEL_SHA256 = "5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953"
 MODEL_FILE = "t3_mtl23ls_v3.safetensors"
@@ -184,12 +195,11 @@ def _write_fake_distribution(
     )
     default_direct_url = json.dumps(
         {
-            "url": "https://github.com/resemble-ai/chatterbox.git",
-            "vcs_info": {
-                "commit_id": commit,
-                "requested_revision": commit,
-                "vcs": "git",
+            "archive_info": {
+                "hash": f"sha256={UPSTREAM_ARCHIVE_SHA256}",
+                "hashes": {"sha256": UPSTREAM_ARCHIVE_SHA256},
             },
+            "url": f"file:///store/chatterbox-src/chatterbox-{commit}.tar.gz",
         },
         separators=(",", ":"),
     )
@@ -281,16 +291,20 @@ def test_generic_manifests_pin_upstream_without_overriding_its_torch_family():
         assert "@exp" not in content, filename
 
 
-def test_docker_upstream_requirement_is_exact():
+def test_docker_upstream_requirement_is_the_hashed_store_archive_of_the_commit():
+    """The images never clone GitHub: the pinned commit comes as the source
+    archive the artefact store holds (item chatterbox-src), hash-checked."""
     upstream_file = ROOT / "docker/chatterbox-upstream.txt"
     content = upstream_file.read_text(encoding="utf-8")
-    expected = (
-        "chatterbox-tts @ "
-        f"git+https://github.com/resemble-ai/chatterbox.git@{UPSTREAM_COMMIT}"
-    )
+    lines = [line for line in content.splitlines() if line and not line.startswith("#")]
 
-    assert content.strip() == expected
-    _assert_only_pinned_chatterbox_ref(content, upstream_file.name)
+    assert lines == [
+        f"chatterbox-tts @ {UPSTREAM_ARCHIVE_URL} --hash=sha256:{UPSTREAM_ARCHIVE_SHA256}"
+    ]
+    assert not _chatterbox_git_refs(content)
+    patcher = _metadata_patch_module()
+    assert patcher.UPSTREAM_ARCHIVE_URL == UPSTREAM_ARCHIVE_URL
+    assert patcher.UPSTREAM_ARCHIVE_SHA256 == UPSTREAM_ARCHIVE_SHA256
 
 
 def test_install_script_uses_the_complete_generic_requirements_path():
@@ -427,6 +441,9 @@ def test_every_dockerfile_pins_code_model_hash_and_offline_runtime():
             in content
         ), dockerfile.name
         assert "--no-deps -r /tmp/chatterbox-upstream.txt" in content, dockerfile.name
+        assert "FROM scratch AS chatterbox-wheels" in content, dockerfile.name
+        assert "FROM scratch AS chatterbox-src" in content, dockerfile.name
+        assert "--mount=type=bind,from=chatterbox-src,target=/store/chatterbox-src" in content, dockerfile.name
         assert "BAKE_CHATTERBOX_MODEL" in content, dockerfile.name
         assert "id=hf_token" not in content, dockerfile.name
         assert "huggingface.co" not in content, dockerfile.name
@@ -665,7 +682,7 @@ def test_every_dockerfile_bakes_pkuseg_before_runtime():
 
     for dockerfile in DOCKERFILES:
         content = dockerfile.read_text(encoding="utf-8")
-        dependency_install = content.index("-r /tmp/chatterbox-dependencies.txt")
+        dependency_install = content.index("--require-hashes -r /tmp/requirements-")
         bake_copy = content.index(
             "COPY scripts/bake_pkuseg_model.py " "/usr/local/bin/bake_pkuseg_model.py"
         )
@@ -746,26 +763,82 @@ def test_model_bake_rejects_a_wrong_weight_and_a_missing_file(tmp_path):
         baker.bake(tmp_path / "v3b", store)
 
 
-@pytest.mark.parametrize(
-    ("dockerfile_name", "index_url"),
-    (
-        ("Dockerfile.cpu", "https://download.pytorch.org/whl/cpu"),
-        ("Dockerfile.uv", "https://download.pytorch.org/whl/cpu"),
-        ("Dockerfile", "https://download.pytorch.org/whl/cu128"),
-        ("Dockerfile.gpu", "https://download.pytorch.org/whl/cu128"),
-        ("Dockerfile.uv.gpu", "https://download.pytorch.org/whl/cu128"),
-        ("Dockerfile.blackwell", "https://download.pytorch.org/whl/cu128"),
-    ),
-)
-def test_dockerfiles_hold_torch_27_family(dockerfile_name, index_url):
-    content = (ROOT / "docker" / dockerfile_name).read_text(encoding="utf-8")
+def _instructions(text: str) -> list[str]:
+    joined, current = [], ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#") or (not current and not line):
+            continue
+        if line.endswith("\\"):
+            current += line[:-1] + " "
+            continue
+        joined.append(current + line)
+        current = ""
+    return joined
 
-    assert "torch==2.7.0" in content
-    assert "torchvision==0.22.0" in content
-    assert "torchaudio==2.7.0" in content
-    assert index_url in content
-    assert "torch==2.6.0" not in content
-    assert "torchaudio==2.6.0" not in content
+
+def _lock_pins(path: Path) -> dict[str, str]:
+    pins = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)", line)
+        if match:
+            pins[match.group(1).lower()] = match.group(2)
+    return pins
+
+
+@pytest.mark.parametrize("dockerfile_name", sorted(DOCKERFILE_LOCKS))
+def test_every_package_install_reads_a_lock_out_of_the_store_wheelhouse(dockerfile_name):
+    """No index at build time: PyPI, the PyTorch index and GitHub stay out of
+    every image build; the wheels come from the chatterbox-wheels context."""
+    variant = DOCKERFILE_LOCKS[dockerfile_name]
+    content = (ROOT / "docker" / dockerfile_name).read_text(encoding="utf-8")
+    assert "--index-url" not in content and "download.pytorch.org" not in content
+    installs = [i for i in _instructions(content) if "pip install" in i]
+    assert len(installs) == 2, installs
+    locks = []
+    for instruction in installs:
+        assert instruction.startswith("RUN --mount=type=bind,from=chatterbox-wheels,target=/wheels "), instruction
+        for command in re.findall(r"pip install\s+(.*?)(?=&&|;|$)", instruction):
+            words = command.split()
+            assert {"--no-index", "--require-hashes"} <= set(words), command
+            assert words[words.index("--find-links") + 1] == "/wheels", command
+            locks.append(words[words.index("-r") + 1])
+    assert locks == [
+        "/tmp/requirements-build.txt",
+        f"/tmp/requirements-{variant}.txt",
+        "/tmp/chatterbox-upstream.txt",
+    ]
+    assert f"COPY docker/requirements-build.txt docker/requirements-{variant}.txt /tmp/" in content
+
+
+@pytest.mark.parametrize(("variant", "local"), (("cpu", "cpu"), ("gpu", "cu128")))
+def test_each_lock_holds_the_torch_27_family_of_its_build(variant, local):
+    pins = _lock_pins(ROOT / "docker" / f"requirements-{variant}.txt")
+
+    assert pins["torch"] == f"2.7.0+{local}"
+    assert pins["torchvision"] == f"0.22.0+{local}"
+    assert pins["torchaudio"] == f"2.7.0+{local}"
+    intent = (ROOT / "docker" / f"requirements-{variant}.in").read_text(encoding="utf-8")
+    assert f"torch==2.7.0+{local}" in intent
+    assert "-r chatterbox-dependencies.txt" in intent and "-r requirements-service.in" in intent
+
+
+@pytest.mark.parametrize("lock", ("requirements-cpu.txt", "requirements-gpu.txt", "requirements-build.txt"))
+def test_every_lock_entry_is_pinned_and_hashed(lock):
+    text = (ROOT / "docker" / lock).read_text(encoding="utf-8")
+    entries = re.split(r"\n(?=[A-Za-z0-9])", text.split("\n", 2)[2].strip())
+    assert len(entries) >= 3, lock
+    for entry in entries:
+        requirement = entry.splitlines()[0]
+        assert re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*==\S+", requirement), requirement
+        assert "--hash=sha256:" in entry, requirement
+        assert "://" not in requirement and " @ " not in requirement, requirement
+    assert "chatterbox-tts" not in _lock_pins(ROOT / "docker" / lock)
+
+
+def test_the_build_lock_brings_pip_and_the_setuptools_backend():
+    pins = _lock_pins(ROOT / "docker" / "requirements-build.txt")
+    assert {"pip", "setuptools", "wheel"} <= set(pins)
 
 
 def test_metadata_patch_rewrites_only_exact_torch_requirements(tmp_path):
@@ -816,6 +889,20 @@ def test_metadata_patch_rewrites_only_exact_torch_requirements(tmp_path):
     assert metadata_record[2] == str(len(metadata_bytes))
 
 
+def test_metadata_patch_accepts_the_empty_archive_info_uv_writes(tmp_path):
+    """uv records the archive install without its hash (measured, uv 0.13.5);
+    its --require-hashes run has checked the sha256 already."""
+    patcher = _metadata_patch_module()
+    dist_info, _ = _write_fake_distribution(
+        tmp_path,
+        direct_url_content="{" + f'"url":"{UPSTREAM_ARCHIVE_URL}","archive_info":{{}}' + "}",
+    )
+
+    patcher.patch_distribution_metadata(dist_info)
+
+    assert DOCKER_TORCH_REQUIREMENT in (dist_info / "METADATA").read_text(encoding="utf-8")
+
+
 def test_metadata_patch_rejects_wrong_commit_without_mutation(tmp_path):
     patcher = _metadata_patch_module()
     dist_info, _ = _write_fake_distribution(tmp_path, commit="deadbeef")
@@ -824,7 +911,7 @@ def test_metadata_patch_rejects_wrong_commit_without_mutation(tmp_path):
     metadata_before = metadata_path.read_bytes()
     direct_url_before = direct_url_path.read_bytes()
 
-    with pytest.raises(patcher.MetadataPatchError, match="commit"):
+    with pytest.raises(patcher.MetadataPatchError, match="archive URL"):
         patcher.patch_distribution_metadata(dist_info)
 
     assert metadata_path.read_bytes() == metadata_before
@@ -1299,45 +1386,45 @@ def test_metadata_patch_rejects_embedded_source_bytes_without_mutation(tmp_path)
     assert metadata_path.read_bytes() == metadata_before
 
 
+_ARCHIVE = f'"url":"{UPSTREAM_ARCHIVE_URL}"'
+_HASHES = f'"archive_info":{{"hashes":{{"sha256":"{UPSTREAM_ARCHIVE_SHA256}"}}}}'
+
+
 @pytest.mark.parametrize(
     ("direct_url_content", "error"),
     (
         (
-            '{"url":"https://example.invalid/chatterbox.git",'
+            '{"url":"file:///tmp/chatterbox-other.tar.gz",' + _HASHES + "}",
+            "archive URL",
+        ),
+        (
+            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
             f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
             f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git"}}}}',
-            "URL",
-        ),
-        (
-            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
-            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
-            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"hg"}}}}',
-            "VCS",
-        ),
-        (
-            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
-            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
-            '"requested_revision":"main","vcs":"git"}}',
-            "revision",
-        ),
-        (
-            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
-            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
-            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git"}},'
-            '"archive_info":{}}',
             "keys",
         ),
         (
-            '{"url":"https://github.com/resemble-ai/chatterbox.git",'
-            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
-            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git","extra":true}}}}',
+            "{" + _ARCHIVE + ',"archive_info":{"hashes":{"sha256":"' + "0" * 64 + '"}}}',
+            "archive hashes",
+        ),
+        (
+            "{" + _ARCHIVE + ',"archive_info":{"hash":"sha256=' + "0" * 64 + '"}}',
+            "archive hash",
+        ),
+        (
+            "{" + _ARCHIVE + ',"archive_info":{"hashes":{},"extra":true}}',
+            "archive_info keys",
+        ),
+        (
+            "{" + _ARCHIVE + ',"archive_info":[]}',
+            "archive provenance",
+        ),
+        (
+            "{" + _ARCHIVE + "," + _HASHES + ',"vcs_info":{}}',
             "keys",
         ),
         (
-            '{"url":"https://example.invalid/chatterbox.git",'
-            '"url":"https://github.com/resemble-ai/chatterbox.git",'
-            f'"vcs_info":{{"commit_id":"{UPSTREAM_COMMIT}",'
-            f'"requested_revision":"{UPSTREAM_COMMIT}","vcs":"git"}}}}',
+            '{"url":"file:///tmp/x.tar.gz",' + _ARCHIVE + "," + _HASHES + "}",
             "Duplicate",
         ),
     ),
@@ -1554,7 +1641,7 @@ def test_dockerfiles_patch_metadata_after_upstream_install_then_run_pip_check():
         )
         pip_check = content.index(
             "RUN uv pip check"
-            if "RUN uv pip install --no-deps" in content
+            if "uv pip install" in content
             else "RUN pip check"
         )
 

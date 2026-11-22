@@ -1,11 +1,16 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 # Placeholders for the artefact-store contexts. The build host's build script
 # passes chatterbox-model
-# (ResembleAI/chatterbox at the revision below) and pkuseg-model (the PKUSEG
-# archive), both fetched once and sha256-verified by its tools/artifact-store.
-# Without them these empty stages stand in and the bake steps stop with that hint.
+# (ResembleAI/chatterbox at the revision below), pkuseg-model (the PKUSEG
+# archive), chatterbox-wheels (one file per package of the locks installed
+# below) and chatterbox-src (the source archive of the pinned chatterbox
+# commit), all fetched once and sha256-verified by its tools/artifact-store.
+# Without them these empty stages stand in and the steps that read them stop
+# with that hint.
 FROM scratch AS chatterbox-model
 FROM scratch AS pkuseg-model
+FROM scratch AS chatterbox-wheels
+FROM scratch AS chatterbox-src
 
 FROM nvidia/cuda:12.8.1-runtime-ubuntu22.04@sha256:4a801ef9232d2b05e69df4eb8aa054dbbe2824e5499e1e6e857320bb01ac41a9
 
@@ -24,20 +29,29 @@ RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 1
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir \
-      torch==2.7.0 torchvision==0.22.0 torchaudio==2.7.0 \
-      --index-url https://download.pytorch.org/whl/cu128
+# Every Python package from client's artefact store, never from an index:
+# tools/artifact-store/lock-chatterbox.sh compiles docker/requirements-gpu.txt
+# (the torch family from the PyTorch CUDA 12.8 index, everything else from PyPI)
+# and pins one file per locked package into chatterbox-wheels. The build lock
+# brings pip and the setuptools backend that builds the two sources below.
+COPY docker/requirements-build.txt docker/requirements-gpu.txt /tmp/
+RUN --mount=type=bind,from=chatterbox-wheels,target=/wheels \
+    test -n "$(find /wheels -maxdepth 1 -name '*.whl' -print -quit)" || { \
+        echo "ERROR: build context chatterbox-wheels is empty - build through the build host (tools/artifact-store/fetch.py contexts <target>)"; \
+        exit 1; }; \
+    pip install --no-cache-dir --no-index --find-links /wheels --require-hashes -r /tmp/requirements-build.txt && \
+    pip install --no-cache-dir --no-index --find-links /wheels --require-hashes -r /tmp/requirements-gpu.txt
 
-COPY docker/chatterbox-dependencies.txt /tmp/chatterbox-dependencies.txt
-RUN pip install --no-cache-dir -r /tmp/chatterbox-dependencies.txt && \
-    pip install --no-cache-dir \
-      fastapi uvicorn[standard] pydantic python-dotenv python-multipart \
-      requests psutil pydub sse-starlette prometheus-client==0.26.0 \
-      nvidia-ml-py==13.610.43
-
+# chatterbox-tts from the source archive of the pinned commit (hash in the
+# file), without its declared deps: it asks for torch 2.6.0, the locks hold
+# 2.7.0, and patch_chatterbox_metadata.py aligns the metadata afterwards.
 COPY docker/chatterbox-upstream.txt /tmp/chatterbox-upstream.txt
-RUN pip install --no-cache-dir --no-deps -r /tmp/chatterbox-upstream.txt
+RUN --mount=type=bind,from=chatterbox-wheels,target=/wheels \
+    --mount=type=bind,from=chatterbox-src,target=/store/chatterbox-src \
+    test -f /store/chatterbox-src/chatterbox-5de7a54aa4e5e2baadb0182dde554908b48b85c2.tar.gz || { \
+        echo "ERROR: build context chatterbox-src lacks the chatterbox source archive - build through the build host (tools/artifact-store/fetch.py contexts <target>)"; \
+        exit 1; }; \
+    pip install --no-cache-dir --no-index --find-links /wheels --require-hashes --no-deps -r /tmp/chatterbox-upstream.txt
 COPY scripts/patch_chatterbox_metadata.py /usr/local/bin/patch_chatterbox_metadata.py
 RUN python /usr/local/bin/patch_chatterbox_metadata.py
 RUN pip check
