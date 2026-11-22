@@ -1646,3 +1646,24 @@ def test_dockerfiles_patch_metadata_after_upstream_install_then_run_pip_check():
         )
 
         assert upstream_install < patch_copy < patch_run < pip_check, dockerfile.name
+
+
+IMPORT_CHECK = (
+    'RUN HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=/tmp/import-check \\\n'
+    '    python -c "import chatterbox.mtl_tts" && rm -rf /tmp/import-check\n'
+)
+
+
+def test_every_dockerfile_imports_the_model_module_right_after_pip_check():
+    """pip check reads metadata only: onnx 1.19.0 with ml-dtypes 0.4.1 passed it
+    and then failed `import chatterbox` (AttributeError float4_e2m1fn, measured),
+    which the service hits only in its lifespan. The import stops the build."""
+    for dockerfile in DOCKERFILES:
+        content = dockerfile.read_text(encoding="utf-8")
+        pip_check = "RUN uv pip check\n" if "uv pip install" in content else "RUN pip check\n"
+        assert content.count(IMPORT_CHECK) == 1, dockerfile.name
+        check_at = content.index(pip_check)
+        import_at = content.index(IMPORT_CHECK)
+        between = content[check_at + len(pip_check):import_at]
+        assert all(line.startswith("#") for line in between.splitlines() if line), dockerfile.name
+        assert import_at < content.index("COPY scripts/bake_pkuseg_model.py"), dockerfile.name

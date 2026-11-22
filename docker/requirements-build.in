@@ -1,6 +1,6 @@
 # What the images build with: pip itself, and the setuptools backend that
-# builds chatterbox-tts from its source archive and the one wheel-less
-# package (antlr4-python3-runtime) out of the store, with no index.
+# builds chatterbox-tts from its source archive out of the store, with no
+# index.
 pip
 setuptools
 wheel

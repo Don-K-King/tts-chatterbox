@@ -38,7 +38,8 @@ ENV PATH="$VIRTUAL_ENV/bin:$PATH"
 # tools/artifact-store/lock-chatterbox.sh compiles docker/requirements-gpu.txt
 # (the torch family from the PyTorch CUDA 12.8 index, everything else from PyPI)
 # and pins one file per locked package into chatterbox-wheels. The build lock
-# brings pip and the setuptools backend that builds the two sources below.
+# brings pip and the setuptools backend that builds the chatterbox source
+# archive below.
 COPY docker/requirements-build.txt docker/requirements-gpu.txt /tmp/
 RUN --mount=type=bind,from=chatterbox-wheels,target=/wheels \
     test -n "$(find /wheels -maxdepth 1 -name '*.whl' -print -quit)" || { \
@@ -60,6 +61,13 @@ RUN --mount=type=bind,from=chatterbox-wheels,target=/wheels \
 COPY scripts/patch_chatterbox_metadata.py /usr/local/bin/patch_chatterbox_metadata.py
 RUN python /usr/local/bin/patch_chatterbox_metadata.py
 RUN uv pip check
+# pip check reads metadata only. Importing the model module loads every
+# package it pulls in, so a release that installs cleanly but breaks at import
+# stops the build here instead of the service start (measured: onnx 1.19.0 with
+# ml-dtypes 0.4.1 raised AttributeError float4_e2m1fn). Offline; the one file it
+# writes (diffusers' cache marker) goes to a scratch HF_HOME outside the layer.
+RUN HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=/tmp/import-check \
+    python -c "import chatterbox.mtl_tts" && rm -rf /tmp/import-check
 
 COPY scripts/bake_pkuseg_model.py /usr/local/bin/bake_pkuseg_model.py
 RUN --mount=type=bind,from=pkuseg-model,target=/store/pkuseg \
