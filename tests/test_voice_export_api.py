@@ -1,17 +1,19 @@
 """Tests for the voice export API endpoint."""
 
-import os
-
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.endpoints import voices
-from tests import conftest as test_conftest
 
-# Disable the API health check autouse fixture for this module. The test uses a local
-# FastAPI TestClient and does not require the external service to be running.
-os.environ.setdefault("CHATTERBOX_SKIP_API_HEALTH", "true")
-test_conftest.SKIP_API_HEALTH_CHECK = True
+
+@pytest.fixture(autouse=True)
+def check_api_health():
+    """Replaces conftest.py's live-server check for this module only: the test
+    drives a local TestClient. Not by switching conftest's SKIP_API_HEALTH_CHECK
+    off at import - that disabled the check for the whole session, and every
+    live-server test then failed with ConnectionError instead of skipping."""
+    yield
 
 
 def create_test_app() -> FastAPI:
