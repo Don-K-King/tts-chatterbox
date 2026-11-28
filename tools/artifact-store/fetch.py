@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Local artefact store: every model and Python wheel this service's images bake, fetched ONCE.
+"""Local artefact store: every model, Python wheel and npm package this service's images bake, fetched ONCE.
 
 The store directory (``<repo>/artifact-store/``, gitignored, never pushed) holds
 each item of ``manifest.json`` at its pinned revision. Image builds read it as
 named BuildKit contexts (``contexts`` below) and never contact Hugging Face,
-GitHub, PyPI or the PyTorch index; only a MISSING file is downloaded, then
+GitHub, PyPI, the PyTorch index or the npm registry; only a MISSING file is downloaded, then
 verified by size and sha256. A present file is never downloaded again - a wrong
 one is an error. Every file entry names the ``url`` it is downloaded from.
 
 Standard library only: the build host runs this with the system python,
 from a commit export of this repository and with ``ARTIFACT_STORE`` naming the
 store of the checkout (the export has none).
-``pin-wheels`` alone (a maintainer step, never part of a build) also needs pip.
+``pin-wheels`` alone (a maintainer step, never part of a build) also needs pip;
+``pin-npm`` (also a maintainer step) needs only the lock and the network.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import fnmatch
 import hashlib
 import json
@@ -43,6 +45,8 @@ TIMEOUT_S = 60
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# The one digest npm ci checks a tarball against: sha512, base64.
+NPM_INTEGRITY = re.compile(r"^sha512-[A-Za-z0-9+/]{86}==$")
 # wheelhouse: a flat directory of wheels for pip --find-links; each file is
 # stored under the (percent-decoded) name its URL ends in, which carries the
 # pinned version. A package that ships no wheel at all is stored as its sdist
@@ -160,6 +164,8 @@ def manifest_problems(manifest: Any) -> list[str]:
                 isinstance(url, str) and url.startswith("https://") for url in index_for.values()
             ):
                 problems.append(f"{label}: index_for must map project names to https index URLs")
+        if "lock" in item and not _safe_relative(item["lock"]):
+            problems.append(f"{label}: lock must be a relative path inside this repository")
         if not _safe_relative(item.get("dir")):
             problems.append(f"{label}: dir must be a relative path inside the store")
         else:
@@ -207,6 +213,10 @@ def manifest_problems(manifest: Any) -> list[str]:
                 )
             if not isinstance(entry.get("sha256"), str) or not HEX64.match(entry["sha256"]):
                 problems.append(f"{label}: {path}: sha256 must be 64 lower-case hex")
+            if "integrity" in entry and not (
+                isinstance(entry["integrity"], str) and NPM_INTEGRITY.match(entry["integrity"])
+            ):
+                problems.append(f"{label}: {path}: integrity must be one sha512 (sha512-<base64>)")
             size = entry.get("size")
             if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
                 problems.append(f"{label}: {path}: size must be a positive integer")
@@ -799,13 +809,146 @@ def pin_wheels(args: argparse.Namespace, store: Path) -> None:
     print(f"[artifact-store] pinned {args.name}: {len(files)} files, {total:,} bytes")
 
 
+def npm_lock_tarballs(lock_text: str) -> dict[str, str]:
+    """Registry URL -> sha512 integrity of every package a package-lock.json installs.
+
+    ``npm ci --offline`` finds a package in its cache by that integrity, so a
+    package without one, or one that is not a registry tarball (a ``file:`` or
+    git dependency), could never be installed from the store.
+    """
+
+    try:
+        lock = json.loads(lock_text)
+    except ValueError as exc:
+        raise StoreError(f"package-lock.json is not JSON: {exc}") from exc
+    packages = lock.get("packages") if isinstance(lock, dict) else None
+    if lock.get("lockfileVersion") not in (2, 3) or not isinstance(packages, dict):
+        raise StoreError("package-lock.json: lockfileVersion 2 or 3 with a packages map expected")
+    tarballs: dict[str, str] = {}
+    for key, entry in packages.items():
+        if not key or not isinstance(entry, dict) or entry.get("link"):
+            continue  # the project itself, or a workspace link inside it
+        url, integrity = entry.get("resolved"), entry.get("integrity")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise StoreError(f"{key}: resolved must be an https registry URL, not {url!r}")
+        if not isinstance(integrity, str) or not NPM_INTEGRITY.match(integrity):
+            raise StoreError(f"{key}: integrity must be one sha512 (sha512-<base64>), not {integrity!r}")
+        if tarballs.setdefault(url, integrity) != integrity:
+            raise StoreError(f"{url}: the lock names two integrities")
+    if not tarballs:
+        raise StoreError("package-lock.json installs no package")
+    return tarballs
+
+
+def npm_store_path(url: str) -> str:
+    """Where a tarball sits in its item folder: the URL path below the registry
+    host (``react/-/react-18.3.1.tgz``, ``@scope/name/-/name-1.0.0.tgz``), unique per URL."""
+
+    path = urllib.parse.unquote(urllib.parse.urlparse(url).path).lstrip("/")
+    if not _safe_relative(path) or not path.endswith(".tgz"):
+        raise StoreError(f"{url}: not a registry tarball URL")
+    return path
+
+
+def _fetch_npm_tarball(url: str, destination: Path, integrity: str, opener) -> tuple[str, int]:
+    """Download one tarball, check the lock's integrity, store it; (sha256, size)."""
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    part = destination.with_name(destination.name + ".part")
+    sha256, sha512, size = hashlib.sha256(), hashlib.sha512(), 0
+    try:
+        response = opener(_request(url), timeout=TIMEOUT_S)
+    except (urllib.error.URLError, OSError) as exc:
+        raise StoreError(f"download failed: {url}: {exc}") from exc
+    try:
+        with response, part.open("wb") as handle:
+            for chunk in iter(lambda: response.read(CHUNK), b""):
+                sha256.update(chunk)
+                sha512.update(chunk)
+                size += len(chunk)
+                handle.write(chunk)
+        actual = "sha512-" + base64.b64encode(sha512.digest()).decode()
+        if actual != integrity:
+            raise StoreError(f"{url}: integrity {actual} != the lock's {integrity} - source changed")
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    os.replace(part, destination)
+    return sha256.hexdigest(), size
+
+
+def pin_npm(args: argparse.Namespace, store: Path, opener=urllib.request.urlopen) -> None:
+    """Pin and store every tarball of a package-lock.json as one plain item.
+
+    Each file keeps the lock's ``integrity`` beside its sha256, and the item's
+    revision is the sha256 of the lock, so a lock edited without a re-pin is
+    visible. A present tarball is checked, never fetched again; tarballs the
+    previous pin of this item listed and the new one does not leave the folder,
+    anything else in it stays.
+    """
+
+    lock_path = Path(args.lock)
+    lock_bytes = lock_path.read_bytes()
+    tarballs = npm_lock_tarballs(lock_bytes.decode("utf-8"))
+    hosts = sorted({urllib.parse.urlparse(url).hostname or "" for url in tarballs})
+    if len(hosts) != 1 or not hosts[0]:
+        raise StoreError(f"the lock resolves from more than one registry: {', '.join(hosts)}")
+    current = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    previous = [entry["path"] for item in current["items"] if item["name"] == args.name for entry in item["files"]]
+    target_dir = store / args.dir
+    state = State(store)
+    files: dict[str, dict[str, Any]] = {}
+    try:
+        for url, integrity in sorted(tarballs.items()):
+            path = npm_store_path(url)
+            destination = target_dir / path
+            if destination.is_file():
+                data = destination.read_bytes()
+                actual = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+                if actual != integrity:
+                    raise StoreError(f"{destination}: present but not the lock's integrity; delete it and re-run")
+                sha256, size = hashlib.sha256(data).hexdigest(), len(data)
+            else:
+                print(f"[artifact-store] fetching {args.name}: {path}")
+                sha256, size = _fetch_npm_tarball(url, destination, integrity, opener)
+            state.remember(destination, sha256)
+            files[path] = {"path": path, "url": url, "sha256": sha256, "size": size, "integrity": integrity}
+    finally:
+        state.save()
+    item = {
+        "name": args.name,
+        "source": f"https://{hosts[0]}",
+        "revision": "sha256:" + hashlib.sha256(lock_bytes).hexdigest(),
+        "layout": "plain",
+        "dir": args.dir,
+        # Relative to this repository, so the record holds no checkout path.
+        "lock": os.path.relpath(lock_path.resolve(), REPO_ROOT),
+        "build_contexts": {target: [args.context] for target in args.target},
+        "files": [files[name] for name in sorted(files)],
+    }
+    items = [existing for existing in current["items"] if existing["name"] != args.name]
+    items.append(item)
+    current["items"] = sorted(items, key=lambda i: i["name"])
+    problems = manifest_problems(current)
+    if problems:
+        raise StoreError("pinned manifest invalid:\n  " + "\n  ".join(problems))
+    MANIFEST_PATH.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    for path in sorted(set(previous) - set(files)):
+        stale = target_dir / path
+        if stale.is_file():
+            stale.unlink()
+            print(f"[artifact-store] removed from {args.name}: {path} (the lock names it no more)")
+    total = sum(f["size"] for f in files.values())
+    print(f"[artifact-store] pinned {args.name}: {len(files)} files, {total:,} bytes")
+
+
 def _day_argument(value: str) -> str:
     if not is_iso_day(value):
         raise argparse.ArgumentTypeError(f"{value!r} is not a YYYY-MM-DD day")
     return value
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     for command in ("ensure", "verify", "status"):
@@ -842,7 +985,17 @@ def main(argv: list[str] | None = None) -> int:
         "--resolved", type=_day_argument, default=None,
         help="the day the locks were compiled with --upgrade (YYYY-MM-DD); omitted keeps the recorded day",
     )
-    args = parser.parse_args(argv)
+    p = sub.add_parser("pin-npm", help="pin and store every tarball of a package-lock.json")
+    p.add_argument("--name", required=True)
+    p.add_argument("--dir", required=True)
+    p.add_argument("--target", action="append", required=True, help="an engine target that mounts the item; repeatable")
+    p.add_argument("--context", required=True, help="the named build context it mounts")
+    p.add_argument("--lock", required=True, help="package-lock.json, relative to the working directory")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
 
     try:
         if args.command == "pin-hf":
@@ -850,6 +1003,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "pin-wheels":
             pin_wheels(args, store_root())
+            return 0
+        if args.command == "pin-npm":
+            pin_npm(args, store_root())
             return 0
         manifest = load_manifest()
         store = store_root()
