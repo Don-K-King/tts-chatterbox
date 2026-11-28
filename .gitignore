@@ -111,3 +111,6 @@ CLAUDE.md
 .claude/
 
 data/
+
+# Artefact store: models, wheels and npm packages the images bake, fetched once, never pushed
+/artifact-store/

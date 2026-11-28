@@ -83,3 +83,6 @@ temp/
 !assets/default-voices/*.wav
 !assets/default-voices/*.mp3
 !voice-sample.mp3
+
+# The artefact store reaches a build only as named contexts, never in the context
+artifact-store
