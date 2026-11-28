@@ -1,0 +1,3 @@
+# The test runner of tools/check.sh, installed beside the CPU lock of the store;
+# every package the tests import comes from that lock.
+pytest==9.1.1
