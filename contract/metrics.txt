@@ -1,0 +1,114 @@
+# /metrics contract - Chatterbox TTS image (service chatterbox-tts).
+# Clients scrape this route at their own interval and read the families below
+# BY NAME.
+# The contract is the set of family names, their TYPE and their unit. Values and
+# histogram buckets are examples. `# contract:` lines are comments (the Prometheus
+# text format ignores them) and say when a family must be present:
+#   required         always, from the first scrape on
+#   cgroup           only when cgroup v2 is readable; memory.peak needs kernel >= 5.19
+#   cuda             only while torch.cuda.is_available(); absent (not zero) without it
+#   nvml             only while NVML answers; absent (not zero) without it
+# The six tts_* counters already exist in the image (app/core/tts_cache.py,
+# app/api/endpoints/speech.py) and keep their names - they only become visible here.
+# Families prometheus_client adds on its own (*_created, process_*, python_*) are
+# not part of the contract and are ignored.
+# contract: required
+# HELP client_tts_requests_total Synthesis requests answered, successful or not.
+# TYPE client_tts_requests_total counter
+client_tts_requests_total 120.0
+# contract: required
+# HELP client_tts_errors_total Synthesis requests answered with an error status.
+# TYPE client_tts_errors_total counter
+client_tts_errors_total 1.0
+# contract: required
+# HELP client_tts_inflight Synthesis requests accepted and not yet answered.
+# TYPE client_tts_inflight gauge
+client_tts_inflight 2.0
+# contract: required
+# HELP client_tts_queue_depth Requests accepted but not yet synthesizing (inflight minus the ones synthesizing).
+# TYPE client_tts_queue_depth gauge
+client_tts_queue_depth 1.0
+# contract: required
+# HELP client_tts_request_seconds Wall time per synthesis request, request read to response.
+# TYPE client_tts_request_seconds histogram
+client_tts_request_seconds_bucket{le="0.25"} 10.0
+client_tts_request_seconds_bucket{le="0.5"} 48.0
+client_tts_request_seconds_bucket{le="1.0"} 97.0
+client_tts_request_seconds_bucket{le="2.5"} 116.0
+client_tts_request_seconds_bucket{le="5.0"} 119.0
+client_tts_request_seconds_bucket{le="10.0"} 120.0
+client_tts_request_seconds_bucket{le="+Inf"} 120.0
+client_tts_request_seconds_count 120.0
+client_tts_request_seconds_sum 88.2
+# contract: required
+# HELP client_tts_audio_seconds_total Seconds of audio produced (samples of the waveform divided by its rate).
+# TYPE client_tts_audio_seconds_total counter
+client_tts_audio_seconds_total 540.75
+# contract: required
+# HELP client_tts_synthesis_seconds_total Wall seconds spent inside the synthesis call.
+# TYPE client_tts_synthesis_seconds_total counter
+client_tts_synthesis_seconds_total 81.5
+# contract: required
+# HELP client_tts_gpu_seconds_total Synthesis seconds while the model sits on a GPU; stays 0 on CPU.
+# TYPE client_tts_gpu_seconds_total counter
+client_tts_gpu_seconds_total 81.5
+# contract: cuda
+# HELP client_tts_gpu_memory_reserved_bytes torch.cuda.memory_reserved() of this process, read at scrape time.
+# TYPE client_tts_gpu_memory_reserved_bytes gauge
+client_tts_gpu_memory_reserved_bytes 6442450944.0
+# contract: cuda
+# HELP client_tts_gpu_memory_max_allocated_bytes torch.cuda.max_memory_allocated() of this process, read at scrape time.
+# TYPE client_tts_gpu_memory_max_allocated_bytes gauge
+client_tts_gpu_memory_max_allocated_bytes 5368709120.0
+# contract: cgroup
+# HELP client_cgroup_cpu_seconds_total CPU seconds of the container, usage_usec of /sys/fs/cgroup/cpu.stat divided by 1e6.
+# TYPE client_cgroup_cpu_seconds_total counter
+client_cgroup_cpu_seconds_total 2210.0
+# contract: cgroup
+# HELP client_cgroup_memory_bytes Memory of the container now, /sys/fs/cgroup/memory.current.
+# TYPE client_cgroup_memory_bytes gauge
+client_cgroup_memory_bytes 5800000000.0
+# contract: cgroup
+# HELP client_cgroup_memory_peak_bytes Highest memory of the container, /sys/fs/cgroup/memory.peak.
+# TYPE client_cgroup_memory_peak_bytes gauge
+client_cgroup_memory_peak_bytes 7300000000.0
+# contract: nvml
+# HELP client_gpu_utilization_percent Card utilization 0-100 per GPU, nvmlDeviceGetUtilizationRates().gpu.
+# TYPE client_gpu_utilization_percent gauge
+client_gpu_utilization_percent{uuid="GPU-8f1c2d3e-4b5a-6978-8a9b-0c1d2e3f4a5b"} 41.0
+# contract: nvml
+# HELP client_gpu_memory_used_bytes Card memory used per GPU, nvmlDeviceGetMemoryInfo().used.
+# TYPE client_gpu_memory_used_bytes gauge
+client_gpu_memory_used_bytes{uuid="GPU-8f1c2d3e-4b5a-6978-8a9b-0c1d2e3f4a5b"} 20500000000.0
+# contract: nvml
+# HELP client_gpu_memory_total_bytes Card memory total per GPU, nvmlDeviceGetMemoryInfo().total.
+# TYPE client_gpu_memory_total_bytes gauge
+client_gpu_memory_total_bytes{uuid="GPU-8f1c2d3e-4b5a-6978-8a9b-0c1d2e3f4a5b"} 34190917632.0
+# contract: nvml
+# HELP client_gpu_temperature_celsius Card temperature per GPU, nvmlDeviceGetTemperature(NVML_TEMPERATURE_GPU).
+# TYPE client_gpu_temperature_celsius gauge
+client_gpu_temperature_celsius{uuid="GPU-8f1c2d3e-4b5a-6978-8a9b-0c1d2e3f4a5b"} 62.0
+# contract: required
+# HELP tts_voice_prompt_cache_hits_total Number of times a cached voice prompt was reused
+# TYPE tts_voice_prompt_cache_hits_total counter
+tts_voice_prompt_cache_hits_total 95.0
+# contract: required
+# HELP tts_voice_prompt_cache_misses_total Number of times a voice prompt had to be reloaded
+# TYPE tts_voice_prompt_cache_misses_total counter
+tts_voice_prompt_cache_misses_total 25.0
+# contract: required
+# HELP tts_conversation_audio_cache_hits_total Number of cached audio responses returned immediately
+# TYPE tts_conversation_audio_cache_hits_total counter
+tts_conversation_audio_cache_hits_total 4.0
+# contract: required
+# HELP tts_conversation_audio_cache_misses_total Number of audio generations due to cache miss
+# TYPE tts_conversation_audio_cache_misses_total counter
+tts_conversation_audio_cache_misses_total 116.0
+# contract: required
+# HELP tts_conversation_slot_evictions_total Number of times a conversation cache slot was evicted
+# TYPE tts_conversation_slot_evictions_total counter
+tts_conversation_slot_evictions_total 0.0
+# contract: required
+# HELP tts_missing_conversation_id_total Number of requests received without a conversation identifier
+# TYPE tts_missing_conversation_id_total counter
+tts_missing_conversation_id_total 3.0

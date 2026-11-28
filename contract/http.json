@@ -1,0 +1,54 @@
+{
+  "port": 4123,
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "status": 200,
+      "fields": [
+        "status",
+        "model_loaded",
+        "device"
+      ],
+      "note": "Server and model state; answers 200 while the model still loads (initialization_state tells the phase)."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/models",
+      "status": 200,
+      "fields": [
+        "object",
+        "data"
+      ],
+      "note": "OpenAI-style model list."
+    },
+    {
+      "method": "GET",
+      "path": "/v1/voices",
+      "status": 200,
+      "fields": [
+        "voices",
+        "count"
+      ],
+      "note": "The voice library: uploaded voices plus the baked default voices."
+    },
+    {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+        "input": "Test."
+      },
+      "status": 400,
+      "fields": [
+        "error"
+      ],
+      "note": "Refused without conversation_id before any synthesis - checks the route within the build host's 10 s budget on CPU; with conversation_id it answers audio."
+    },
+    {
+      "method": "GET",
+      "path": "/metrics",
+      "status": 200,
+      "note": "Prometheus text; the families are listed in metrics.txt."
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "path": "/health",
+  "fields": [
+    "status",
+    "model_loaded",
+    "device"
+  ],
+  "metrics_path": "/metrics",
+  "note": "The route the image HEALTHCHECK reads."
+}

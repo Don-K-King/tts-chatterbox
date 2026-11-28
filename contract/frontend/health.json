@@ -1,0 +1,5 @@
+{
+  "path": "/frontend-health",
+  "fields": [],
+  "note": "Answered by nginx itself; the frontend serves no metrics."
+}

@@ -1,0 +1,7 @@
+{
+  "note": "What the frontend image carries: the nginx template and the built admin bundle.",
+  "entries": [
+    {"path": "/etc/nginx/templates/default.conf.template", "sha256": "650eed10ca08d0fe789f48e1ffebf49c6fd085dd3f7c59899c9a4386a741551d"},
+    {"path": "/usr/share/nginx/html", "min_count": 2}
+  ]
+}

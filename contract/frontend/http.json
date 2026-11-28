@@ -1,0 +1,17 @@
+{
+  "port": 80,
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/",
+      "status": 200,
+      "note": "The admin bundle (index.html); every API path is proxied to chatterbox-tts and is not part of this contract."
+    },
+    {
+      "method": "GET",
+      "path": "/frontend-health",
+      "status": 200,
+      "note": "Fixed answer from nginx, independent of chatterbox-tts."
+    }
+  ]
+}

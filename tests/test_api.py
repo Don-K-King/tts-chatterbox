@@ -6,7 +6,6 @@ Pytest-based API tests for the Chatterbox TTS API
 import asyncio
 import importlib
 import io
-import os
 import sys
 import threading
 import time
@@ -366,10 +365,10 @@ class TestPerformanceMetrics:
         assert audio_per_second > 1000  # Basic sanity check
 
 
-# /metrics of the real app, driven in-process. The contract lives in the client
-# repository; the sampler there reads these families by name.
-CONTRACT_ENV = "CLIENT_CHATTERBOX_METRICS_CONTRACT"
-DEFAULT_CONTRACT_PATH = "/path/to/chatterbox_metrics.txt"
+# /metrics of the real app, driven in-process, against contract/metrics.txt of this
+# repository: the build host checks images against it and a metrics sampler reads
+# these families by name.
+CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract" / "metrics.txt"
 
 TTS_CACHE_COUNTERS = (
     "tts_voice_prompt_cache_hits_total",
@@ -583,13 +582,9 @@ class TestMetricsEndpoint:
         from fastapi.testclient import TestClient
         from prometheus_client.parser import text_string_to_metric_families
 
-        contract_path = Path(os.environ.get(CONTRACT_ENV, DEFAULT_CONTRACT_PATH))
-        if not contract_path.is_file():
-            pytest.skip(
-                f"client /metrics contract not found at {contract_path}; "
-                f"point {CONTRACT_ENV} at the contract fixture of the caller"
-            )
-        contract_text = contract_path.read_text(encoding="utf-8")
+        # Fails, never skips: the build host checks every image against this file.
+        assert CONTRACT_PATH.is_file(), f"{CONTRACT_PATH} is missing"
+        contract_text = CONTRACT_PATH.read_text(encoding="utf-8")
         contract = {family.name: family.type for family in text_string_to_metric_families(contract_text)}
         classes = _contract_classes(contract_text)
         assert set(contract) <= set(classes), "every contract family carries a `# contract:` class"
