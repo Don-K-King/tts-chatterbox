@@ -366,9 +366,13 @@ class TestPerformanceMetrics:
 
 
 # /metrics of the real app, driven in-process, against contract/metrics.txt of this
-# repository: the build host checks images against it and a metrics sampler reads
-# these families by name.
+# repository: the build host checks images against it and clients read these
+# families by name.
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract" / "metrics.txt"
+# Every family of the service carries one of these prefixes; prometheus_client
+# adds its own process_* and python_* families, which are not part of the contract.
+SERVICE_PREFIXES = ("tts_", "gpu_", "cgroup_")
+CLIENT_LIBRARY_PREFIXES = ("process_", "python_")
 
 TTS_CACHE_COUNTERS = (
     "tts_voice_prompt_cache_hits_total",
@@ -379,14 +383,14 @@ TTS_CACHE_COUNTERS = (
     "tts_missing_conversation_id_total",
 )
 TTS_REQUEST_SAMPLES = (
-    "client_tts_requests_total",
-    "client_tts_errors_total",
-    "client_tts_inflight",
-    "client_tts_queue_depth",
-    "client_tts_request_seconds_count",
-    "client_tts_audio_seconds_total",
-    "client_tts_synthesis_seconds_total",
-    "client_tts_gpu_seconds_total",
+    "tts_requests_total",
+    "tts_errors_total",
+    "tts_inflight",
+    "tts_queue_depth",
+    "tts_request_seconds_count",
+    "tts_audio_seconds_total",
+    "tts_synthesis_seconds_total",
+    "tts_gpu_seconds_total",
 )
 
 
@@ -497,17 +501,17 @@ class TestMetricsEndpoint:
         response = TestClient(app_main.app).get("/metrics", follow_redirects=False)
 
         assert response.status_code == 200
-        # The format a metrics sampler asks for and the other three speech images serve.
+        # The format scrapers ask for and the other three speech images serve.
         assert response.headers["content-type"] == "text/plain; version=0.0.4; charset=utf-8"
         samples = _samples(response.text)
         for name in TTS_CACHE_COUNTERS + TTS_REQUEST_SAMPLES:
             assert name in samples, name
         # Without CUDA or NVML the conditional families are absent, never a made-up 0.
         if metrics.read_cuda_memory() is None:
-            assert "client_tts_gpu_memory_reserved_bytes" not in samples
-            assert "client_tts_gpu_memory_max_allocated_bytes" not in samples
+            assert "tts_gpu_memory_reserved_bytes" not in samples
+            assert "tts_gpu_memory_max_allocated_bytes" not in samples
         if not metrics.read_nvml_gpus():
-            assert not [name for name in _families(response.text) if name.startswith("client_gpu_")]
+            assert not [name for name in _families(response.text) if name.startswith("gpu_")]
         assert any(
             middleware.cls is metrics.SynthesisMetricsMiddleware
             for middleware in app_main.app.user_middleware
@@ -529,16 +533,16 @@ class TestMetricsEndpoint:
 
         assert answered.status_code == 200
         assert failed.status_code == 500
-        assert delta("client_tts_requests_total") == 2
-        assert delta("client_tts_errors_total") == 1
-        assert delta("client_tts_request_seconds_count") == 2
+        assert delta("tts_requests_total") == 2
+        assert delta("tts_errors_total") == 1
+        assert delta("tts_request_seconds_count") == 2
         # 48000 samples at 24000 Hz; the failed request never reached the model.
-        assert delta("client_tts_audio_seconds_total") == pytest.approx(2.0)
-        assert delta("client_tts_synthesis_seconds_total") >= 0.02
+        assert delta("tts_audio_seconds_total") == pytest.approx(2.0)
+        assert delta("tts_synthesis_seconds_total") >= 0.02
         # The stub sits on "cuda", so every synthesis second is a GPU second.
-        assert delta("client_tts_gpu_seconds_total") == pytest.approx(delta("client_tts_synthesis_seconds_total"))
-        assert after["client_tts_inflight"] == 0
-        assert after["client_tts_queue_depth"] == 0
+        assert delta("tts_gpu_seconds_total") == pytest.approx(delta("tts_synthesis_seconds_total"))
+        assert after["tts_inflight"] == 0
+        assert after["tts_queue_depth"] == 0
 
     def test_queue_depth_counts_requests_waiting_for_the_model(self, stubbed_synthesis):
         import httpx
@@ -573,12 +577,22 @@ class TestMetricsEndpoint:
 
         assert [response.status_code for response in responses] == [200, 200]
         # One request holds the model, one waits for it.
-        assert during["client_tts_inflight"] - baseline["client_tts_inflight"] == 2
-        assert during["client_tts_queue_depth"] - baseline["client_tts_queue_depth"] == 1
-        assert after["client_tts_inflight"] == 0
-        assert after["client_tts_queue_depth"] == 0
+        assert during["tts_inflight"] - baseline["tts_inflight"] == 2
+        assert during["tts_queue_depth"] - baseline["tts_queue_depth"] == 1
+        assert after["tts_inflight"] == 0
+        assert after["tts_queue_depth"] == 0
 
-    def test_metric_names_match_backend_contract(self, monkeypatch, tmp_path):
+    def test_contract_families_carry_only_the_service_prefixes(self):
+        """No family name of the contract carries a deployment prefix."""
+        pytest.importorskip("prometheus_client")
+        from prometheus_client.parser import text_string_to_metric_families
+
+        text = CONTRACT_PATH.read_text(encoding="utf-8")
+        names = [family.name for family in text_string_to_metric_families(text)]
+        assert len(names) == 23
+        assert [name for name in names if not name.startswith(SERVICE_PREFIXES)] == []
+
+    def test_metric_names_match_the_service_contract(self, monkeypatch, tmp_path):
         from fastapi.testclient import TestClient
         from prometheus_client.parser import text_string_to_metric_families
 
@@ -607,14 +621,14 @@ class TestMetricsEndpoint:
                 assert served[name].type == kind, name
             else:
                 assert name not in served, name
-        assert _samples(client.get("/metrics").text)["client_cgroup_cpu_seconds_total"] == pytest.approx(2210.0)
+        assert _samples(client.get("/metrics").text)["cgroup_cpu_seconds_total"] == pytest.approx(2210.0)
 
         # No cgroup v2: the container families are absent, never process values.
         monkeypatch.setattr(metrics, "CGROUP_ROOT", tmp_path / "absent")
-        assert not [name for name in _families(client.get("/metrics").text) if name.startswith("client_cgroup_")]
+        assert not [name for name in _families(client.get("/metrics").text) if name.startswith("cgroup_")]
         monkeypatch.setattr(metrics, "CGROUP_ROOT", tmp_path)
 
-        # CUDA and one NVML card: every contract family with its TYPE, no client_ family beyond it.
+        # CUDA and one NVML card: every contract family with its TYPE, no service family beyond it.
         monkeypatch.setattr(metrics, "read_cuda_memory", lambda: (6442450944.0, 5368709120.0))
         monkeypatch.setattr(
             metrics,
@@ -633,11 +647,12 @@ class TestMetricsEndpoint:
         for name, kind in contract.items():
             assert name in served, name
             assert served[name].type == kind, name
-        assert {name for name in served if name.startswith("client_")} == {
-            name for name in contract if name.startswith("client_")
-        }
+        assert {name for name in served if name.startswith(SERVICE_PREFIXES)} == set(contract)
+        assert [
+            name for name in served if not name.startswith(SERVICE_PREFIXES + CLIENT_LIBRARY_PREFIXES)
+        ] == [], "a family outside the service prefixes"
         for name, family in served.items():
-            if name.startswith("client_gpu_"):
+            if name.startswith("gpu_"):
                 assert [set(sample.labels) for sample in family.samples] == [{"uuid"}], name
 
 

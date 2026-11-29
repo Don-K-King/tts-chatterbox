@@ -1,7 +1,7 @@
-"""Prometheus ``/metrics`` for the caller sampler.
+"""Prometheus ``/metrics`` of the service.
 
-The sampler reads these families BY NAME; names, types and when a family may be
-absent are fixed by the caller's contract fixture.
+Clients read these families BY NAME; names, types and when a family may be
+absent are fixed by ``contract/metrics.txt`` of this repository.
 One uvicorn process (no ``--workers``), so the default registry holds every value.
 """
 
@@ -59,7 +59,7 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 _NVML_RETRY_SECONDS = 300.0
 
 _IN_SYNTHESIS_REQUEST: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "client_in_synthesis_request", default=False
+    "tts_in_synthesis_request", default=False
 )
 
 
@@ -274,37 +274,37 @@ def read_nvml_gpus() -> List[GpuReading]:
 
 if PROMETHEUS_AVAILABLE:
     REQUESTS = Counter(
-        "client_tts_requests_total",
+        "tts_requests_total",
         "Synthesis requests answered, successful or not.",
     )
     ERRORS = Counter(
-        "client_tts_errors_total",
+        "tts_errors_total",
         "Synthesis requests answered with an error status.",
     )
     REQUEST_SECONDS = Histogram(
-        "client_tts_request_seconds",
+        "tts_request_seconds",
         "Wall time per synthesis request, request read to response.",
         buckets=REQUEST_SECONDS_BUCKETS,
     )
     AUDIO_SECONDS = Counter(
-        "client_tts_audio_seconds_total",
+        "tts_audio_seconds_total",
         "Seconds of audio produced (samples of the waveform divided by its rate).",
     )
     SYNTHESIS_SECONDS = Counter(
-        "client_tts_synthesis_seconds_total",
+        "tts_synthesis_seconds_total",
         "Wall seconds spent inside the synthesis call.",
     )
     GPU_SECONDS = Counter(
-        "client_tts_gpu_seconds_total",
+        "tts_gpu_seconds_total",
         "Synthesis seconds while the model sits on a GPU; stays 0 on CPU.",
     )
     INFLIGHT = Gauge(
-        "client_tts_inflight",
+        "tts_inflight",
         "Synthesis requests accepted and not yet answered.",
     )
     INFLIGHT.set_function(_STATE.inflight)
     QUEUE_DEPTH = Gauge(
-        "client_tts_queue_depth",
+        "tts_queue_depth",
         "Requests accepted but not yet synthesizing (inflight minus the ones synthesizing).",
     )
     QUEUE_DEPTH.set_function(_STATE.queue_depth)
@@ -321,19 +321,19 @@ class _ScrapeTimeCollector:
         cpu_seconds, memory_bytes, memory_peak_bytes = read_cgroup()
         if cpu_seconds is not None:
             yield CounterMetricFamily(
-                "client_cgroup_cpu_seconds_total",
+                "cgroup_cpu_seconds_total",
                 "CPU seconds of the container, usage_usec of /sys/fs/cgroup/cpu.stat divided by 1e6.",
                 value=cpu_seconds,
             )
         if memory_bytes is not None:
             yield GaugeMetricFamily(
-                "client_cgroup_memory_bytes",
+                "cgroup_memory_bytes",
                 "Memory of the container now, /sys/fs/cgroup/memory.current.",
                 value=memory_bytes,
             )
         if memory_peak_bytes is not None:
             yield GaugeMetricFamily(
-                "client_cgroup_memory_peak_bytes",
+                "cgroup_memory_peak_bytes",
                 "Highest memory of the container, /sys/fs/cgroup/memory.peak.",
                 value=memory_peak_bytes,
             )
@@ -342,12 +342,12 @@ class _ScrapeTimeCollector:
         if cuda_memory is not None:
             reserved, max_allocated = cuda_memory
             yield GaugeMetricFamily(
-                "client_tts_gpu_memory_reserved_bytes",
+                "tts_gpu_memory_reserved_bytes",
                 "torch.cuda.memory_reserved() of this process, read at scrape time.",
                 value=reserved,
             )
             yield GaugeMetricFamily(
-                "client_tts_gpu_memory_max_allocated_bytes",
+                "tts_gpu_memory_max_allocated_bytes",
                 "torch.cuda.max_memory_allocated() of this process, read at scrape time.",
                 value=max_allocated,
             )
@@ -355,22 +355,22 @@ class _ScrapeTimeCollector:
         gpus = read_nvml_gpus()
         for name, documentation, field in (
             (
-                "client_gpu_utilization_percent",
+                "gpu_utilization_percent",
                 "Card utilization 0-100 per GPU, nvmlDeviceGetUtilizationRates().gpu.",
                 "utilization_percent",
             ),
             (
-                "client_gpu_memory_used_bytes",
+                "gpu_memory_used_bytes",
                 "Card memory used per GPU, nvmlDeviceGetMemoryInfo().used.",
                 "memory_used_bytes",
             ),
             (
-                "client_gpu_memory_total_bytes",
+                "gpu_memory_total_bytes",
                 "Card memory total per GPU, nvmlDeviceGetMemoryInfo().total.",
                 "memory_total_bytes",
             ),
             (
-                "client_gpu_temperature_celsius",
+                "gpu_temperature_celsius",
                 "Card temperature per GPU, nvmlDeviceGetTemperature(NVML_TEMPERATURE_GPU).",
                 "temperature_celsius",
             ),
