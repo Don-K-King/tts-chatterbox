@@ -17,8 +17,8 @@ network must offer those users the corresponding source of that version.
 
 - Offline builds: every Python wheel, npm package, model file and source archive an image needs
   comes from the repository's artefact store (`tools/artifact-store/`), pinned by revision and
-  sha256 and passed to the build as named BuildKit contexts; neither the build nor the running
-  service downloads anything.
+  sha256 and passed to the build as named BuildKit contexts; apart from the digest-pinned base
+  images neither the build nor the running service downloads anything.
 - Two image recipes (`docker/Dockerfile.cpu`, `docker/Dockerfile.blackwell`) with hash-pinned Python
   locks under `docker/`, and the admin web UI image (`frontend/Dockerfile`).
 - Deployment files read at run time: a voice alias file (`VOICE_ALIASES_FILE`) and a voice manifest

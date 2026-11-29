@@ -19,6 +19,65 @@
 
 **FastAPI**-powered REST API for [Chatterbox TTS](https://github.com/resemble-ai/chatterbox), providing OpenAI-compatible text-to-speech endpoints with voice cloning capabilities and additional features on top of the `chatterbox-tts` base package.
 
+## This repository
+
+A fork of [chatterbox-tts-api](https://github.com/travisvn/chatterbox-tts-api) by Travis Van Nimwegen
+(fork point and upstreams: [`UPSTREAM.md`](UPSTREAM.md)), maintained for container deployments
+that run without internet access. What differs from the upstream:
+
+| Topic | This repository |
+|---|---|
+| Builds | Two images, `docker/Dockerfile.cpu` and `docker/Dockerfile.blackwell` (NVIDIA GPU), plus the admin web UI image `frontend/Dockerfile`. Every wheel, npm package, model file and source archive comes from the artefact store (`tools/artifact-store/`), pinned by revision and sha256 and passed as named build contexts; apart from the digest-pinned base images a build downloads nothing |
+| Run time | No download at start or at run time; `/docs` and `/redoc` are off |
+| Deployment files | The default voice library, a voice alias file (`VOICE_ALIASES_FILE`) and a voice manifest (`VOICES_MANIFEST_FILE`) are deployment data, passed at build time - see "Bundled Default Voices" below |
+| Metrics | Prometheus at `GET /metrics`; the names are listed in `contract/metrics.txt` |
+| Contract | `contract/` describes the HTTP routes, the health check, the metrics and what an image bakes |
+| Example | [`compose.example.yml`](compose.example.yml): one service on an internal network |
+
+### Build
+
+```bash
+# Fill the artefact store once (network), then list the store contexts of a target:
+python3 tools/artifact-store/fetch.py ensure --target chatterbox-gpu
+python3 tools/artifact-store/fetch.py contexts chatterbox-gpu    # name=path lines
+
+docker buildx build -f docker/Dockerfile.blackwell -t chatterbox-gpu:local \
+  $(python3 tools/artifact-store/fetch.py contexts chatterbox-gpu | sed 's/^/--build-context /') \
+  --build-context chatterbox-voice-aliases=<folder holding voice-aliases.json> \
+  --build-context chatterbox-voices-manifest=<folder holding voices-manifest.json> \
+  .
+```
+
+The CPU image is the same with `docker/Dockerfile.cpu`, target `chatterbox-cpu` and the tag
+`chatterbox-cpu:local`. The default voices have no public source: their store item is restored
+only from a git history that holds the files, which a clone of this repository does not have.
+The deployment supplies that folder; without it the build stops at the empty context.
+
+### Tests
+
+```bash
+tools/check.sh
+```
+
+Runs pytest, ruff (`ruff.toml`) and gitleaks on an export of `HEAD` in a throwaway Python 3.11 venv
+built from the build and CPU locks out of the artefact store, verifies the store offline and scans
+the history with gitleaks. A skipped test fails the gate, except the two kinds the suite has always
+had: tests that need a live server on `:4123` and tests marked slow. Prerequisites: `git`, `uv`
+(with Python 3.11), `ruff`, `gitleaks`, Node 24 with `npm`, and the store.
+
+CI (`.github/workflows/tests.yml`, on a push to `main`) runs the same script on a runner without a
+store: it installs the same hash locks from the package indexes, deselects the tests marked `store`
+(they read the store itself) and skips the store verify. Tool versions: `.github/ci-tools.txt`
+(ruff, uv, with hashes) and the job `env` (gitleaks with its sha256).
+
+### Licence
+
+GNU Affero General Public License, version 3 ([`LICENSE`](LICENSE), the upstream's licence).
+Holders, what this repository adds and the third-party models: [`NOTICE.md`](NOTICE.md).
+
+The rest of this README is the upstream documentation, adjusted where this repository removed or
+replaced a file.
+
 ## Features
 
 🚀 **OpenAI-Compatible API** - Drop-in replacement for OpenAI's TTS API  
@@ -50,15 +109,15 @@ default voice prompt (`{"language": ...}`).
 > [!IMPORTANT]
 > `resemble-ai/chatterbox` is currently broken for non-CUDA setups (see [chatterbox issues](https://github.com/resemble-ai/chatterbox/issues))
 > 
-> Revert to non-multilingual by using the `stable` branch of this repo
+> Revert to non-multilingual by using the `stable` branch of the upstream repository
 >
 > [View more instructions](#issues-with-multilingual)
 
 ## ⚡️ Quick Start
 
 ```bash
-git clone https://github.com/travisvn/chatterbox-tts-api
-cd chatterbox-tts-api
+git clone <repository-url> tts-chatterbox
+cd tts-chatterbox
 uv sync
 uv run main.py
 ```
@@ -72,8 +131,8 @@ uv run main.py
 
 ```bash
 # Clone the repository
-git clone https://github.com/travisvn/chatterbox-tts-api
-cd chatterbox-tts-api
+git clone <repository-url> tts-chatterbox
+cd tts-chatterbox
 
 # Install uv if you haven't already
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -96,8 +155,8 @@ uv run main.py
 
 ```bash
 # Clone the repository
-git clone https://github.com/travisvn/chatterbox-tts-api
-cd chatterbox-tts-api
+git clone <repository-url> tts-chatterbox
+cd tts-chatterbox
 
 # Setup environment — using Python 3.11
 python -m venv .venv
@@ -124,8 +183,8 @@ python main.py
 
 ```bash
 # Clone and start with Docker Compose
-git clone https://github.com/travisvn/chatterbox-tts-api
-cd chatterbox-tts-api
+git clone <repository-url> tts-chatterbox
+cd tts-chatterbox
 
 # Use Docker-optimized environment variables
 cp .env.example.docker .env  # Docker-specific paths, ready to use
