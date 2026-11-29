@@ -7,19 +7,18 @@ This directory contains Docker configurations for the Chatterbox TTS API with **
 ### API Only (Recommended for most users)
 
 ```bash
-# Standard deployment
-docker compose -f docker/docker-compose.yml up -d
-
-# GPU-enabled (if you have NVIDIA GPU)
-docker compose -f docker/docker-compose.gpu.yml up -d
-
-# uv-optimized builds (faster dependency resolution)
-docker compose -f docker/docker-compose.uv.yml up -d
-docker compose -f docker/docker-compose.uv.gpu.yml up -d
-
-# CPU-only (explicit CPU mode)
+# CPU-only
 docker compose -f docker/docker-compose.cpu.yml up -d
+
+# Blackwell (50XX) NVIDIA GPUs
+docker compose -f docker/docker-compose.blackwell.yml up -d
 ```
+
+Both images build offline from named build contexts (models, wheels, source
+archive, default voices, voice alias file and voice manifest);
+`tools/artifact-store/fetch.py contexts <target>` lists the store ones for
+`chatterbox-cpu` and `chatterbox-gpu`. Without them the build stops at the
+first empty context and names it.
 
 **API Access:** `http://localhost:4123`
 
@@ -28,14 +27,11 @@ docker compose -f docker/docker-compose.cpu.yml up -d
 Add `--profile frontend` to any of the above commands:
 
 ```bash
-# Standard with frontend
-docker compose -f docker/docker-compose.yml --profile frontend up -d
+# CPU with frontend
+docker compose -f docker/docker-compose.cpu.yml --profile frontend up -d
 
-# GPU with frontend
-docker compose -f docker/docker-compose.gpu.yml --profile frontend up -d
-
-# uv + GPU with frontend (recommended for GPU users)
-docker compose -f docker/docker-compose.uv.gpu.yml --profile frontend up -d
+# Blackwell GPU with frontend
+docker compose -f docker/docker-compose.blackwell.yml --profile frontend up -d
 ```
 
 **Frontend Access:** `http://localhost:4321` (API requests are proxied automatically)
@@ -63,40 +59,37 @@ cp .env.example .env
 | `DEVICE`        | `auto`  | Device (auto/cuda/cpu/mps)               |
 | `EXAGGERATION`  | `0.5`   | Voice emotion intensity                  |
 
-### External Network (Frontend + API)
+### External Network (Blackwell)
 
-The frontend can be attached to the same external Docker network as the API
-service via `docker-compose.override.yml` in the repo root. Ensure the
-`speech-net` network exists before running compose so both
-`frontend` and `chatterbox-tts` resolve each other on that network.
+`docker-compose.blackwell.yml` attaches the API service to an external Docker
+network, named by `TTS_NETWORK` (default `tts`), under the alias
+`chatterbox-tts`. Create it before running compose:
+`docker network create tts`.
 
 ## Docker Compose Files
 
-| File                        | Description         | Use Case                      |
-| --------------------------- | ------------------- | ----------------------------- |
-| `docker-compose.yml`        | Standard deployment | Production, general use       |
-| `docker-compose.gpu.yml`    | GPU-enabled         | NVIDIA GPU users              |
-| `docker-compose.uv.yml`     | uv package manager  | Faster builds                 |
-| `docker-compose.uv.gpu.yml` | uv + GPU            | **Recommended for GPU users** |
-| `docker-compose.cpu.yml`    | CPU-only            | Explicit CPU mode             |
+| File                           | Dockerfile            | Use Case                  |
+| ------------------------------ | --------------------- | ------------------------- |
+| `docker-compose.cpu.yml`       | `Dockerfile.cpu`      | CPU-only                  |
+| `docker-compose.blackwell.yml` | `Dockerfile.blackwell`| Blackwell (50XX) NVIDIA GPUs |
 
 ## Usage Examples
 
 ```bash
 # Start API only
-docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.cpu.yml up -d
 
 # Start with frontend
-docker compose -f docker/docker-compose.yml --profile frontend up -d
+docker compose -f docker/docker-compose.cpu.yml --profile frontend up -d
 
 # Check logs
 docker logs chatterbox-tts-api -f
 
 # Stop services
-docker compose -f docker/docker-compose.yml down
+docker compose -f docker/docker-compose.cpu.yml down
 
 # Stop with volumes (removes model cache)
-docker compose -f docker/docker-compose.yml down -v
+docker compose -f docker/docker-compose.cpu.yml down -v
 ```
 
 ## Architecture
@@ -128,10 +121,10 @@ Make sure you're using the profile flag:
 
 ```bash
 # ❌ Wrong - no frontend
-docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.cpu.yml up -d
 
 # ✅ Correct - includes frontend
-docker compose -f docker/docker-compose.yml --profile frontend up -d
+docker compose -f docker/docker-compose.cpu.yml --profile frontend up -d
 ```
 
 ### Port conflicts?
@@ -145,8 +138,8 @@ FRONTEND_PORT=4322  # Frontend port (frontend mode)
 
 ### GPU not detected?
 
-Use the GPU-specific compose file:
+Use the GPU compose file:
 
 ```bash
-docker compose -f docker/docker-compose.gpu.yml --profile frontend up -d
+docker compose -f docker/docker-compose.blackwell.yml --profile frontend up -d
 ```

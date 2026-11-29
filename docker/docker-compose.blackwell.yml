@@ -66,7 +66,7 @@ services:
       retries: 3
       start_period: 300s
     networks:
-      speech-net:
+      tts:
         aliases:
           - chatterbox-tts
 
@@ -91,5 +91,7 @@ volumes:
     driver: local
 
 networks:
-  speech-net:
+  # The external network clients reach the service on; create it first.
+  tts:
+    name: ${TTS_NETWORK:-tts}
     external: true

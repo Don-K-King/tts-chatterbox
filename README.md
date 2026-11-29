@@ -131,21 +131,16 @@ cd chatterbox-tts-api
 cp .env.example.docker .env  # Docker-specific paths, ready to use
 # Or: cp .env.example .env    # Local development paths, needs customization
 
-# Choose your deployment method:
+# Choose your deployment method (both images build offline from the named
+# contexts that `tools/artifact-store/fetch.py contexts <target>` lists):
 
 # API Only (default)
-docker compose -f docker/docker-compose.yml up -d             # Standard (pip-based)
-docker compose -f docker/docker-compose.uv.yml up -d          # uv-optimized (faster builds)
-docker compose -f docker/docker-compose.gpu.yml up -d         # Standard + GPU
-docker compose -f docker/docker-compose.uv.gpu.yml up -d      # uv + GPU (recommended for GPU users)
 docker compose -f docker/docker-compose.cpu.yml up -d         # CPU-only
 docker compose -f docker/docker-compose.blackwell.yml up -d   # Blackwell (50XX) NVIDIA GPUs
 
-# API + Frontend (add --profile frontend to any of the above)
-docker compose -f docker/docker-compose.yml --profile frontend up -d             # Standard + Frontend
-docker compose -f docker/docker-compose.gpu.yml --profile frontend up -d         # GPU + Frontend
-docker compose -f docker/docker-compose.uv.gpu.yml --profile frontend up -d      # uv + GPU + Frontend
-docker compose -f docker/docker-compose.blackwell.yml --profile frontend up -d   # (Blackwell) uv + GPU + Frontend
+# API + Frontend (add --profile frontend to either of the above)
+docker compose -f docker/docker-compose.cpu.yml --profile frontend up -d         # CPU + Frontend
+docker compose -f docker/docker-compose.blackwell.yml --profile frontend up -d   # Blackwell + Frontend
 
 # Watch the logs as it initializes (the first use of TTS takes the longest)
 docker logs chatterbox-tts-api -f
@@ -161,19 +156,21 @@ curl -X POST http://localhost:4123/v1/audio/speech \
   --output test.wav
 ```
 
-#### Blackwell / Client GPU-Pinning & Netzwerk-Alias
+#### Blackwell: GPU pinning and network alias
 
-Die Blackwell-Compose-Datei unterstützt GPU-Pinning per UUID und hängt den Service in das externe
-Netzwerk `speech-net` ein (Alias: `chatterbox-tts`). Damit kann das Backend konsistent
-`http://chatterbox-tts:4123` aufrufen.
+The Blackwell compose file pins the service to one GPU by UUID and attaches it
+to an external Docker network (name from `TTS_NETWORK`, default `tts`) under the
+alias `chatterbox-tts`, so a client on that network calls
+`http://chatterbox-tts:4123`.
 
-1. In `.env` setzen (Beispielwerte):
+1. Set in `.env` (example values):
    ```bash
    TTS_GPU_UUID=GPU-00000000-0000-0000-0000-000000000000
    TTS_CUDA_VISIBLE_DEVICES=0
+   TTS_NETWORK=tts
    ```
-2. Sicherstellen, dass das externe Netzwerk existiert (im Ziel-Stack bereits vorhanden).
-3. Healthcheck aus dem Client-Backend-Container:
+2. Make sure the external network exists (`docker network create tts`).
+3. Health check from a container on that network:
    ```bash
    curl http://chatterbox-tts:4123/health
    ```
@@ -187,18 +184,16 @@ This project includes an optional React-based web UI. Use Docker Compose profile
 
 ```bash
 # API only (default behavior)
-docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.cpu.yml up -d
 
 # API + Frontend + Web UI (with --profile frontend)
-docker compose -f docker/docker-compose.yml --profile frontend up -d
+docker compose -f docker/docker-compose.cpu.yml --profile frontend up -d
 
 # Or use the convenient helper script for fullstack:
 python start.py fullstack
 
-# Same pattern works with all deployment variants:
-docker compose -f docker/docker-compose.gpu.yml --profile frontend up -d    # GPU + Frontend
-docker compose -f docker/docker-compose.uv.yml --profile frontend up -d     # uv + Frontend
-docker compose -f docker/docker-compose.cpu.yml --profile frontend up -d    # CPU + Frontend
+# Same pattern works with the GPU variant:
+docker compose -f docker/docker-compose.blackwell.yml --profile frontend up -d    # Blackwell + Frontend
 ```
 
 ### Local Development
@@ -656,7 +651,7 @@ For best results:
 ### Development
 
 ```bash
-docker compose -f docker/docker-compose.yml up
+docker compose -f docker/docker-compose.cpu.yml up
 ```
 
 ### Production
@@ -667,15 +662,15 @@ cp .env.example.docker .env
 nano .env  # Set production values
 
 # Deploy
-docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.cpu.yml up -d
 ```
 
 ### With GPU Support
 
 ```bash
-# Use GPU-enabled compose file
+# Blackwell (50XX) NVIDIA GPUs
 # Ensure NVIDIA Container Toolkit is installed
-docker compose -f docker/docker-compose.gpu.yml up -d
+docker compose -f docker/docker-compose.blackwell.yml up -d
 ```
 
 </details>
@@ -907,23 +902,17 @@ RuntimeError: Attempting to deserialize object on a CUDA device but torch.cuda.i
 This happens because `chatterbox-tts` models require PyTorch with CUDA support, even when running on CPU. Solutions:
 
 ```bash
-# Option 1: Use default setup (now includes CUDA-enabled PyTorch)
-docker compose -f docker/docker-compose.yml up -d
+# Option 1: Use the GPU image (Blackwell, CUDA-enabled PyTorch)
+docker compose -f docker/docker-compose.blackwell.yml up -d
 
-# Option 2: Use explicit CUDA setup (traditional)
-docker compose -f docker/docker-compose.gpu.yml up -d
-
-# Option 3: Use uv + GPU setup (recommended for GPU users)
-docker compose -f docker/docker-compose.uv.gpu.yml up -d
-
-# Option 4: Use CPU-only setup (may have compatibility issues)
+# Option 2: Use the CPU-only image
 docker compose -f docker/docker-compose.cpu.yml up -d
 
-# Option 5: Clear model cache and retry with CUDA-enabled setup
+# Option 3: Clear model cache and rebuild
 docker volume rm chatterbox-tts-api_chatterbox-models
-docker compose -f docker/docker-compose.yml up -d --build
+docker compose -f docker/docker-compose.cpu.yml up -d --build
 
-# Option 6: Try uv for better dependency resolution
+# Option 4: Try uv for better dependency resolution
 uv sync
 uv run uvicorn app.main:app --host 0.0.0.0 --port 4123
 ```
@@ -1032,16 +1021,10 @@ frontend/                # React frontend application
 └── package.json
 
 docker/                  # Docker files consolidated
-├── Dockerfile
-├── Dockerfile.uv       # uv-optimized image
-├── Dockerfile.gpu      # GPU-enabled image
-├── Dockerfile.cpu      # CPU-only image
-├── Dockerfile.uv.gpu   # uv + GPU image
-├── docker-compose.yml  # Standard deployment
-├── docker-compose.uv.yml # uv deployment
-├── docker-compose.gpu.yml # GPU deployment
-├── docker-compose.uv.gpu.yml # uv + GPU deployment
-└── docker-compose.cpu.yml # CPU-only deployment
+├── Dockerfile.cpu       # CPU-only image (target chatterbox-cpu)
+├── Dockerfile.blackwell # Blackwell GPU image (target chatterbox-gpu)
+├── docker-compose.cpu.yml # CPU-only deployment
+└── docker-compose.blackwell.yml # Blackwell GPU deployment
 
 tests/                   # Test suite
 ├── test_api.py         # API tests

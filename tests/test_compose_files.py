@@ -2,7 +2,8 @@
 
 A compose file whose Dockerfile is gone fails at `docker compose build`, long
 after the commit that removed it; so does a helper (Makefile, start.py) that
-names a compose file that is gone. Reads files only, writes nothing.
+names a compose file that is gone, and so does a reader of a README that does.
+Reads files only, writes nothing.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 COMPOSE_FILES = sorted((REPO / "docker").glob("docker-compose*.yml"))
-HELPERS = ("Makefile", "start.py")
+HELPERS = ("Makefile", "start.py", "README.md", "docker/README.md")
 
 
 @pytest.fixture(autouse=True)
