@@ -52,20 +52,118 @@ def test_the_gate_runs_pytest_ruff_the_store_and_both_gitleaks_scans():
     assert re.search(r"gitleaks git \. --redact", code)
 
 
-def test_the_test_venv_installs_the_build_and_cpu_locks_from_the_store_only():
-    """The packages the tests import are the CPU image's: its two locks with
-    their hashes out of chatterbox-wheels-cpu, never an index."""
+LOCK_ARGS = ['"$EXPORT/docker/requirements-build.txt"', '"$EXPORT/docker/requirements-cpu.txt"']
 
+
+def _lock_installs() -> list[list[str]]:
     code = "\n".join(_code_lines(CHECK)).replace("\\\n", " ")
-    install = re.search(r"uv pip install[^\n]*", code)
-    assert install, "the gate installs nothing into its venv"
-    words = install.group(0).split()
-    assert "--no-index" in words and "--require-hashes" in words
-    assert words[words.index("--find-links") + 1] == '"$STORE/python/chatterbox-wheels-cpu"'
-    locks = [words[i + 1] for i, word in enumerate(words) if word == "-r"]
-    assert locks == ['"$EXPORT/docker/requirements-build.txt"', '"$EXPORT/docker/requirements-cpu.txt"']
+    installs = [m.group(0).split() for m in re.finditer(r"uv pip install[^\n]*", code)]
+    return [words for words in installs if "-r" in words and words[words.index("-r") + 1] == LOCK_ARGS[0]]
+
+
+def test_the_test_venv_installs_the_build_and_cpu_locks_from_the_store_or_the_index():
+    """The packages the tests import are the CPU image's: its two locks with
+    their hashes, out of chatterbox-wheels-cpu - or, on a CI runner without a
+    store, from the indexes the CPU lock was compiled against."""
+
+    store, index = _lock_installs()
+    for words in (store, index):
+        assert "--require-hashes" in words
+        assert [words[i + 1] for i, word in enumerate(words) if word == "-r"] == LOCK_ARGS
+    assert "--no-index" in store
+    assert store[store.index("--find-links") + 1] == '"$STORE/python/chatterbox-wheels-cpu"'
+    assert "--no-index" not in index and "--find-links" not in index
+    assert index[index.index("--index-url") + 1] == "https://pypi.org/simple"
+    assert index[index.index("--extra-index-url") + 1] == "https://download.pytorch.org/whl/cpu"
+    assert index[index.index("--index-strategy") + 1] == "unsafe-best-match"
+    code = "\n".join(_code_lines(CHECK))
+    assert re.search(r'if \[ "\$MODE" = store \]; then\n\s*VIRTUAL_ENV="\$VENV" uv pip install --quiet --no-index', code)
     assert re.search(r'PY311="\$\(uv python find 3\.11\)"', code)
     assert '"$PY311" -m venv "$VENV"' in code
+
+
+def test_the_index_header_of_the_cpu_lock_matches_the_index_install():
+    """The index install asks the indexes uv compiled the CPU lock with."""
+
+    header = (ROOT / "docker" / "requirements-cpu.txt").read_text(encoding="utf-8").splitlines()[1]
+    assert "--index-strategy unsafe-best-match" in header
+    intent = (ROOT / "docker" / "requirements-cpu.in").read_text(encoding="utf-8")
+    assert "PyTorch CPU index" in intent and "torch==2.7.0+cpu" in intent
+
+
+def test_the_test_lock_installs_with_its_hashes():
+    code = "\n".join(_code_lines(CHECK))
+    assert 'uv pip install --quiet --require-hashes -r "$EXPORT/requirements-test.txt"' in code
+
+
+def _function(name: str) -> str:
+    text = CHECK.read_text(encoding="utf-8")
+    return re.search(rf"(?ms)^{name}\(\) \{{\n.*?^\}}\n", text).group(0)
+
+
+def _store_mode(store: Path, github_actions: str | None) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+    if github_actions is not None:
+        env["GITHUB_ACTIONS"] = github_actions
+    script = f'set -euo pipefail\nSTORE="{store}"\n{_function("store_mode")}MODE="$(store_mode)"\necho "$MODE"\n'
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, check=False, timeout=30)
+
+
+def test_a_present_store_is_used_everywhere(tmp_path):
+    store = tmp_path / "artifact-store"
+    store.mkdir()
+    for value in (None, "true"):
+        done = _store_mode(store, value)
+        assert (done.returncode, done.stdout) == (0, "store\n"), (value, done.stderr)
+
+
+def test_a_missing_store_stops_the_gate_outside_ci(tmp_path):
+    for value in (None, "", "false", "1"):
+        done = _store_mode(tmp_path / "absent", value)
+        assert done.returncode == 2, (value, done.stdout, done.stderr)
+        assert done.stdout == ""
+        assert "artefact store missing" in done.stderr
+
+
+def test_only_a_github_runner_without_a_store_installs_from_the_index(tmp_path):
+    done = _store_mode(tmp_path / "absent", "true")
+    assert (done.returncode, done.stdout) == (0, "index\n"), done.stderr
+
+
+def test_the_store_mode_is_decided_before_any_work():
+    code = "\n".join(_code_lines(CHECK))
+    assert code.index('MODE="$(store_mode)"') < code.index('EXPORT="$(mktemp')
+
+
+def test_the_store_tests_are_deselected_only_in_index_mode():
+    code = "\n".join(_code_lines(CHECK))
+    assert 'if [ "$MODE" = index ]; then SELECT=(-m "not store"); fi' in code
+    assert code.count('-m "not store"') == 1
+    assert '"${SELECT[@]}" tests' in code
+
+
+def test_the_store_marker_is_registered_and_marks_the_two_store_readers():
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'^  "store: ', pyproject, re.MULTILINE)
+    mark = re.compile(r"(?m)^@pytest\.mark\.store$|marks=pytest\.mark\.store\b")
+    marked = sorted(p.name for p in (ROOT / "tests").glob("test_*.py") if mark.search(p.read_text(encoding="utf-8")))
+    assert marked == ["test_frontend_npm_store.py", "test_python_locks.py"]
+
+
+def test_the_verify_is_skipped_only_in_index_mode():
+    code = "\n".join(_code_lines(CHECK)).replace("\\\n", " ")
+    block = re.search(r'(?ms)^echo "== artefact store, offline"\n(.*?)^echo "== gitleaks', code).group(1)
+    assert block.lstrip().startswith('if [ "$MODE" = store ]; then')
+    assert block.index('fetch.py" verify') < block.index("verify skipped")
+
+
+def test_node_is_required_only_with_a_store():
+    """npm runs only in the offline frontend install, a store test."""
+
+    code = "\n".join(_code_lines(CHECK))
+    block = re.search(r'(?ms)^if \[ "\$MODE" = store \]; then\n  for tool in npm node; do\n.*?^fi\n', code)
+    assert block and '[ "$NODE_MAJOR" = 24 ]' in block.group(0)
+    assert re.search(r'^for tool in git ruff gitleaks uv "\$PYTHON"; do$', code, re.MULTILINE)
 
 
 def _skip_filter() -> tuple[str, str]:

@@ -129,6 +129,7 @@ def test_the_frontend_dockerfile_installs_only_offline_from_its_store_context():
 # --- the offline install itself -------------------------------------------------
 
 
+@pytest.mark.store
 def test_frontend_build_needs_no_network(tmp_path):
     """The real lock, the real store, a dead proxy: npm finds every package in a
     cache built from the store tarballs alone, exactly as frontend/Dockerfile does."""

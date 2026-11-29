@@ -333,7 +333,14 @@ def test_every_package_of_a_lock_is_pinned_with_its_hashes(lock):
     _pins(lock)
 
 
-@pytest.mark.parametrize("lock", sorted(LOCKS))
+# The GPU lock's extras are read from wheels only the store's GPU wheelhouse
+# holds (the gate venv carries the CPU lock); a CI runner has no store.
+STORE_READ_LOCKS = {"docker/requirements-gpu.txt"}
+
+
+@pytest.mark.parametrize(
+    "lock", [pytest.param(lock, marks=pytest.mark.store) if lock in STORE_READ_LOCKS else lock for lock in sorted(LOCKS)]
+)
 def test_each_lock_is_compiled_from_its_intent_for_its_image_interpreter(lock):
     """Compiled inside docker/, so the header names relative paths, for the
     image's one interpreter on the oldest glibc of the wheelhouses that install

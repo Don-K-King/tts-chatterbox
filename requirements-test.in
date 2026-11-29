@@ -1,0 +1,5 @@
+# The test runner of tools/check.sh, installed beside the CPU lock; every other
+# package the tests import comes from that lock. Compiled with its hashes, held
+# to the CPU lock's versions:
+#   uv pip compile --python-version 3.11 --python-platform x86_64-manylinux_2_36 --generate-hashes -c docker/requirements-cpu.txt requirements-test.in -o requirements-test.txt
+pytest==9.1.1

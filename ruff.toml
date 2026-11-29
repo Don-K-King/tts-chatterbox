@@ -1,0 +1,5 @@
+# The rule set the gate checks, written out: ruff 0.17 widened its default
+# selection (measured with 0.17.6: 42 findings on code that 0.15 passes with
+# its defaults E4, E7, E9, F), so the gate must not depend on the version's default.
+[lint]
+select = ["E4", "E7", "E9", "F"]
