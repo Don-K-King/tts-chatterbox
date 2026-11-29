@@ -15,10 +15,13 @@ network must offer those users the corresponding source of that version.
 
 ## What this repository adds
 
-- Offline builds: every Python wheel, npm package, model file and source archive an image needs
+- Store builds: every Python wheel, npm package, model file and source archive an image needs
   comes from the repository's artefact store (`tools/artifact-store/`), pinned by revision and
-  sha256 and passed to the build as named BuildKit contexts; apart from the digest-pinned base
-  images neither the build nor the running service downloads anything.
+  sha256 and passed to the build as named BuildKit contexts. A build still downloads two things:
+  the digest-pinned base images (`tools/artifact-store/base-images.json`) and, in the two model
+  images, the system packages their `apt-get` step installs unpinned from the distribution's
+  mirrors (Debian for the CPU image, Ubuntu 22.04 for the GPU image, which also adds Python 3.11
+  from the deadsnakes PPA). The running service downloads nothing.
 - Two image recipes (`docker/Dockerfile.cpu`, `docker/Dockerfile.blackwell`) with hash-pinned Python
   locks under `docker/`, and the admin web UI image (`frontend/Dockerfile`).
 - Deployment files read at run time: a voice alias file (`VOICE_ALIASES_FILE`) and a voice manifest

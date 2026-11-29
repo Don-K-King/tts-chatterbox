@@ -14,11 +14,12 @@ docker compose -f docker/docker-compose.cpu.yml up -d
 docker compose -f docker/docker-compose.blackwell.yml up -d
 ```
 
-Both images build offline from named build contexts (models, wheels, source
-archive, default voices, voice alias file and voice manifest);
+Both images take their models, wheels, source archive, default voices, voice
+alias file and voice manifest from named build contexts;
 `tools/artifact-store/fetch.py contexts <target>` lists the store ones for
 `chatterbox-cpu` and `chatterbox-gpu`. Without them the build stops at the
-first empty context and names it.
+first empty context and names it. The base images and the system packages of
+the `apt-get` step still come from the network (top-level README, "Build").
 
 **API Access:** `http://localhost:4123`
 

@@ -27,7 +27,7 @@ that run without internet access. What differs from the upstream:
 
 | Topic | This repository |
 |---|---|
-| Builds | Two images, `docker/Dockerfile.cpu` and `docker/Dockerfile.blackwell` (NVIDIA GPU), plus the admin web UI image `frontend/Dockerfile`. Every wheel, npm package, model file and source archive comes from the artefact store (`tools/artifact-store/`), pinned by revision and sha256 and passed as named build contexts; apart from the digest-pinned base images a build downloads nothing |
+| Builds | Two images, `docker/Dockerfile.cpu` and `docker/Dockerfile.blackwell` (NVIDIA GPU), plus the admin web UI image `frontend/Dockerfile`. Every wheel, npm package, model file and source archive comes from the artefact store (`tools/artifact-store/`), pinned by revision and sha256 and passed as named build contexts. A build still downloads the digest-pinned base images and, for the two model images, the system packages their `apt-get` step installs unpinned from the distribution's mirrors (Debian for the CPU image, Ubuntu 22.04 for the GPU image, which also adds Python 3.11 from the deadsnakes PPA) |
 | Run time | No download at start or at run time; `/docs` and `/redoc` are off |
 | Deployment files | The default voice library, a voice alias file (`VOICE_ALIASES_FILE`) and a voice manifest (`VOICES_MANIFEST_FILE`) are deployment data, passed at build time - see "Bundled Default Voices" below |
 | Metrics | Prometheus at `GET /metrics`; the names are listed in `contract/metrics.txt` |
@@ -49,9 +49,14 @@ docker buildx build -f docker/Dockerfile.blackwell -t chatterbox-gpu:local \
 ```
 
 The CPU image is the same with `docker/Dockerfile.cpu`, target `chatterbox-cpu` and the tag
-`chatterbox-cpu:local`. The default voices have no public source: their store item is restored
-only from a git history that holds the files, which a clone of this repository does not have.
-The deployment supplies that folder; without it the build stops at the empty context.
+`chatterbox-cpu:local`. Both model builds need the network for the base images and the `apt-get`
+step (table above). The default voices have no public source: their store item
+`chatterbox-default-voices` is restored only from a git history that holds the files, which a
+clone of this repository does not have. `fetch.py ensure` - and `contexts`, which runs it - stops
+with exit 1 at that item until its files are in its store folder, `chatterbox/default-voices/`
+below the store root (`artifact-store/`, or `ARTIFACT_STORE`); the deployment supplies them. The
+other items can be fetched before that with `--item`, e.g. `fetch.py ensure --item chatterbox-v3
+--item chatterbox-src --item pkuseg-spacy-ontonotes --item chatterbox-wheels-gpu`.
 
 ### Tests
 

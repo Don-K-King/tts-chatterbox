@@ -49,7 +49,7 @@ store_mode() {
   elif [ "${GITHUB_ACTIONS:-}" = true ]; then
     echo index
   else
-    echo "artefact store missing: $STORE (tools/artifact-store/fetch.py ensure fetches it)" >&2
+    echo "artefact store missing: $STORE (README, section \"Build\", says how to fill it)" >&2
     return 2
   fi
 }
