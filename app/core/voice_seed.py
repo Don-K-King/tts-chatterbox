@@ -28,7 +28,7 @@ def _load_metadata(source_dir: Path) -> Dict:
     metadata_file = source_dir / "voices.json"
     if not metadata_file.exists():
         raise FileNotFoundError(
-            "voices.json nicht gefunden. Lege die Datei in assets/default-voices ab, bevor der Seed ausgeführt wird."
+            "voices.json not found: put it into assets/default-voices before the seed runs."
         )
     return json.loads(metadata_file.read_text(encoding="utf-8"))
 
@@ -63,18 +63,18 @@ def _update_metadata_paths(metadata: Dict, target_dir: Path) -> Dict:
     """Update the path entries inside the metadata to point to the runtime directory."""
     voices = metadata.get("voices", {})
     if not isinstance(voices, dict):
-        raise ValueError("voices.json muss ein 'voices'-Objekt mit Einträgen enthalten.")
+        raise ValueError("voices.json must hold a 'voices' object with entries.")
 
     for voice_key, entry in voices.items():
         if not isinstance(entry, dict):
-            raise ValueError(f"Ungültiger Eintrag für Stimme '{voice_key}'.")
+            raise ValueError(f"invalid entry for voice '{voice_key}'.")
 
         filename = entry.get("filename")
         if not filename:
             existing_path = entry.get("path")
             if not existing_path:
                 raise ValueError(
-                    f"Eintrag '{voice_key}' muss mindestens 'filename' oder 'path' enthalten."
+                    f"entry '{voice_key}' needs 'filename' or 'path'."
                 )
             filename = Path(existing_path).name
             entry["filename"] = filename
@@ -88,19 +88,19 @@ def _update_metadata_paths(metadata: Dict, target_dir: Path) -> Dict:
 def ensure_default_voices_seeded(force: bool = False) -> bool:
     """Copy bundled default voices into the runtime directory if necessary.
 
-    Returns ``True`` wenn ein Seed durchgeführt wurde, andernfalls ``False``.
-    ``force`` überschreibt bestehende Inhalte und kopiert die Dateien erneut.
+    Returns ``True`` when a seed ran, otherwise ``False``.
+    ``force`` clears the runtime directory and copies the files again.
     """
 
     source_dir = _get_default_assets_dir()
     if not source_dir.exists():
-        print("[voice-seed] Kein assets/default-voices Ordner gefunden – Seed wird übersprungen.")
+        print("[voice-seed] no seed folder assets/default-voices - seed skipped.")
         return False
 
     target_dir = _ensure_target_dir()
 
     if not force and _is_directory_populated(target_dir):
-        print(f"[voice-seed] Zielordner '{target_dir}' ist bereits befüllt – Seed wird übersprungen.")
+        print(f"[voice-seed] target folder '{target_dir}' already holds files - seed skipped.")
         return False
 
     if force:
@@ -126,7 +126,7 @@ def ensure_default_voices_seeded(force: bool = False) -> bool:
         encoding="utf-8",
     )
 
-    print(f"[voice-seed] {metadata_file} erfolgreich geschrieben.")
+    print(f"[voice-seed] {metadata_file} written.")
     return True
 
 
@@ -135,11 +135,11 @@ def main() -> None:
     try:
         seeded = ensure_default_voices_seeded()
         if seeded:
-            print("[voice-seed] Standard-Stimmen wurden bereitgestellt.")
+            print("[voice-seed] default voices provided.")
         else:
-            print("[voice-seed] Keine Aktion erforderlich.")
+            print("[voice-seed] nothing to do.")
     except Exception as exc:  # pragma: no cover - CLI convenience
-        print(f"[voice-seed] Fehler: {exc}")
+        print(f"[voice-seed] error: {exc}")
         raise
 
 
