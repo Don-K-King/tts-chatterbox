@@ -8,8 +8,9 @@ This repository is a fork of chatterbox-tts-api by Travis Van Nimwegen (`UPSTREA
 upstream code keeps its authors' copyright. Copyright (c) 2026 the tts-chatterbox authors for the changes made in
 this repository.
 
-The whole repository is licensed under the GNU Affero General Public License, version 3, the
-licence of the upstream project; the text is in `LICENSE` (the upstream file, unchanged). Section 13
+The repository is licensed under the GNU Affero General Public License, version 3, the licence of
+the upstream project, except the files listed under "Files under their own licence" below; the
+text is in `LICENSE` (the upstream file, unchanged). Section 13
 of that licence applies to a network service: whoever runs a modified version for users over a
 network must offer those users the corresponding source of that version.
 
@@ -32,6 +33,15 @@ network must offer those users the corresponding source of that version.
 The default voice library is not part of this repository: an image build receives it as deployment
 data (README, "Bundled Default Voices"). The two sample files `voice-sample.mp3` and
 `assets/female_american.flac` come from the upstream repository.
+
+## Files under their own licence
+
+These files are not covered by the AGPL; each is distributed only under the licence named here,
+whose text lies beside it.
+
+| Files | Licence | Source | Use |
+|---|---|---|---|
+| Inter typeface, `frontend/src/assets/fonts/inter/InterVariable.woff2` | SIL Open Font License, version 1.1; Copyright (c) 2016 The Inter Project Authors; text in `frontend/src/assets/fonts/inter/OFL.txt` | Inter release `v4.1` (`rsms/inter`, GitHub), unmodified; sha256 in `frontend/src/assets/fonts/inter/SHA256SUMS` | the admin web UI's font, bundled into its image |
 
 ## Third-party software and models
 

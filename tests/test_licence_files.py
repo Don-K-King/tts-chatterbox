@@ -14,6 +14,11 @@ checked twice: the bytes against the fork point, and the words against SPDX
 checksums, not keyword searches: a shortened or edited text would pass a
 keyword test, and a pushed licence cannot be taken back.
 
+A file under a licence of its own (the Inter font beside its OFL.txt; the OFL
+forbids distributing the font under any other licence) is exempt from the
+AGPL sentence of NOTICE.md only if NOTICE.md names it: every tracked licence
+file outside the root must appear there by its path.
+
 The default voices are deployment data, never part of this repository; no
 tracked file names a voice file of that library or carries a provenance
 remark about it (the remark is kept outside the repository). The tracked set
@@ -49,6 +54,11 @@ UPSTREAM_AUTHOR = "Travis Van Nimwegen"
 HOLDER = "the tts-chatterbox authors"
 
 COMMIT = re.compile(r"`([0-9a-f]{40})`")
+# A licence text by its file name: LICENSE, LICENCE.md, LICENSE-MIT.txt, COPYING,
+# COPYING.LESSER, OFL.txt - never a source file that merely starts with the word.
+LICENCE_FILE_NAME = re.compile(r"(?i)^(licen[cs]e|copying|ofl)([-.][\w.-]*)?$")
+CODE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".json", ".sh", ".yml", ".yaml")
+KNOWN_OWN_LICENCE_FILE = "frontend/src/assets/fonts/inter/OFL.txt"
 # Spelt in pieces so that this file is no hit of the check it implements.
 PROVENANCE_REMARK = re.compile("ungekl" + "(ä|ae)rt|provenance" + " unclear", re.IGNORECASE)
 
@@ -132,8 +142,8 @@ def test_the_word_checksum_refuses_a_changed_text(mutate):
 
 
 def test_the_word_form_changes_only_whitespace_and_link_schemes():
-    """Guards _words: it must not drop words, so the SPDX raw text keeps its
-    word count and the http/https map is the only replacement."""
+    """Guards _words: it must not drop words, so LICENSE keeps its word count
+    and the http/https map is the only replacement."""
 
     data = LICENSE.read_bytes()
     assert len(_words(data).split()) == len(data.split())
@@ -146,6 +156,46 @@ def test_no_second_licence_file_competes_with_licence():
     )
     assert root == ["LICENSE"]
     assert not (ROOT / "LICENSES").exists()
+
+
+def _is_licence_file(name: str) -> bool:
+    return bool(LICENCE_FILE_NAME.match(name)) and not name.lower().endswith(CODE_SUFFIXES)
+
+
+def _licence_files_outside_the_root() -> list[str]:
+    return sorted(
+        p.relative_to(ROOT).as_posix() for p in _tracked_files() if p.parent != ROOT and _is_licence_file(p.name)
+    )
+
+
+@pytest.mark.parametrize(
+    "name, hit",
+    [
+        ("OFL.txt", True),
+        ("LICENSE", True),
+        ("Licence.md", True),
+        ("LICENSE-MIT.txt", True),
+        ("COPYING", True),
+        ("COPYING.LESSER", True),
+        ("license.py", False),
+        ("licenses.json", False),
+        ("test_licence_files.py", False),
+        ("NOTICE.md", False),
+    ],
+)
+def test_the_licence_file_pattern(name, hit):
+    assert _is_licence_file(name) is hit
+
+
+def test_every_licence_file_outside_the_root_is_named_in_the_notice():
+    """NOTICE.md claims the AGPL for every file it does not list as under its
+    own licence; a vendored font or library with its own licence text must be
+    listed by the path of that text."""
+
+    found = _licence_files_outside_the_root()
+    assert KNOWN_OWN_LICENCE_FILE in found, "the walk no longer sees the Inter licence"
+    text = NOTICE.read_text(encoding="utf-8")
+    assert [path for path in found if f"`{path}`" not in text] == []
 
 
 def test_the_notice_names_holder_licence_and_upstream_author():
