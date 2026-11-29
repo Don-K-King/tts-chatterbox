@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
-# Placeholders for the artefact-store contexts. The build host's build script
-# passes chatterbox-model
+# Placeholders for the named build contexts of the artefact store
+# (tools/artifact-store/fetch.py contexts <target> lists them): chatterbox-model
 # (ResembleAI/chatterbox at the revision below), pkuseg-model (the PKUSEG
 # archive), chatterbox-wheels (one file per package of the locks installed
 # below) and chatterbox-src (the source archive of the pinned chatterbox
-# commit), all fetched once and sha256-verified by its tools/artifact-store.
+# commit), each fetched once and sha256-verified.
 # Without them these empty stages stand in and the steps that read them stop
 # with that hint.
 FROM scratch AS chatterbox-model
@@ -33,7 +33,7 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-# Every Python package from client's artefact store, never from an index:
+# Every Python package from the named context chatterbox-wheels, never from an index:
 # tools/artifact-store/lock-chatterbox.sh compiles docker/requirements-cpu.txt
 # (the torch family from the PyTorch CPU index, everything else from PyPI)
 # and pins one file per locked package into chatterbox-wheels. The build lock
@@ -42,7 +42,7 @@ WORKDIR /app
 COPY docker/requirements-build.txt docker/requirements-cpu.txt /tmp/
 RUN --mount=type=bind,from=chatterbox-wheels,target=/wheels \
     test -n "$(find /wheels -maxdepth 1 -name '*.whl' -print -quit)" || { \
-        echo "ERROR: build context chatterbox-wheels is empty - build through the build host (tools/artifact-store/fetch.py contexts <target>)"; \
+        echo "ERROR: build context chatterbox-wheels is empty - pass the wheels of the hashed locks in docker/ as the named context chatterbox-wheels"; \
         exit 1; }; \
     pip install --no-cache-dir --no-index --find-links /wheels --require-hashes -r /tmp/requirements-build.txt && \
     pip install --no-cache-dir --no-index --find-links /wheels --require-hashes -r /tmp/requirements-cpu.txt
@@ -54,7 +54,7 @@ COPY docker/chatterbox-upstream.txt /tmp/chatterbox-upstream.txt
 RUN --mount=type=bind,from=chatterbox-wheels,target=/wheels \
     --mount=type=bind,from=chatterbox-src,target=/store/chatterbox-src \
     test -f /store/chatterbox-src/chatterbox-5de7a54aa4e5e2baadb0182dde554908b48b85c2.tar.gz || { \
-        echo "ERROR: build context chatterbox-src lacks the chatterbox source archive - build through the build host (tools/artifact-store/fetch.py contexts <target>)"; \
+        echo "ERROR: build context chatterbox-src lacks the chatterbox source archive - pass the archive docker/chatterbox-upstream.txt pins as the named context chatterbox-src"; \
         exit 1; }; \
     pip install --no-cache-dir --no-index --find-links /wheels --require-hashes --no-deps -r /tmp/chatterbox-upstream.txt
 COPY scripts/patch_chatterbox_metadata.py /usr/local/bin/patch_chatterbox_metadata.py

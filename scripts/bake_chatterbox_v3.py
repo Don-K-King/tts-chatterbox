@@ -2,8 +2,8 @@
 """Bake the exact Chatterbox Multilingual V3 snapshot from a local store folder.
 
 The image build mounts the chatterbox-model context: the six files of
-ResembleAI/chatterbox at MODEL_REVISION out of client's artefact store, fetched
-once and sha256-verified there. This script never downloads; it copies the
+ResembleAI/chatterbox at MODEL_REVISION, fetched once into the artefact store
+and sha256-verified there. This script never downloads; it copies the
 files and re-checks the V3 weight before the image may ship it.
 """
 
@@ -40,9 +40,8 @@ def bake(model_dir: Path, source_dir: Path) -> None:
     missing = [name for name in REQUIRED_FILES if not (source_dir / name).is_file()]
     if missing:
         raise RuntimeError(
-            f"The chatterbox-model context lacks {', '.join(missing)} - build through "
-            "the build host's build script, which "
-            f"passes {MODEL_REPO}@{MODEL_REVISION} from its artefact store"
+            f"The chatterbox-model context lacks {', '.join(missing)} - pass "
+            f"{MODEL_REPO}@{MODEL_REVISION} as the named build context chatterbox-model"
         )
 
     model_dir.mkdir(parents=True, exist_ok=True)

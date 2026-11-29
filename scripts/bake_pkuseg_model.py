@@ -2,7 +2,7 @@
 """Bake the pinned spaCy PKUSEG model into an offline Docker image.
 
 The archive comes from a local file - in the image build, the pkuseg-model
-context out of client's artefact store, which fetched it once and verified it.
+context out of the artefact store, which fetched it once and verified it.
 This script never downloads; it re-checks size and SHA-256 before trusting it.
 """
 
@@ -508,8 +508,7 @@ def bake_pkuseg_model(
         if archive_source is None:
             raise PkusegBakeError(
                 f"No {ARCHIVE_NAME} in {home_path} and no --archive given: the image "
-                "build passes it as the pkuseg-model context from the build host's artefact "
-                "store"
+                "build passes it as the named build context pkuseg-model"
             ) from None
         _copy_archive(Path(archive_source), archive_path)
     except OSError as exc:

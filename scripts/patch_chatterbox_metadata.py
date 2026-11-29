@@ -32,7 +32,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 
 UPSTREAM_COMMIT = "5de7a54aa4e5e2baadb0182dde554908b48b85c2"
 # The images install chatterbox-tts from this source archive of the commit
-# (client's artefact-store item chatterbox-src, mounted as a build context) via
+# (the artefact-store item chatterbox-src, mounted as a build context) via
 # docker/chatterbox-upstream.txt, never from GitHub.
 UPSTREAM_ARCHIVE_URL = f"file:///store/chatterbox-src/chatterbox-{UPSTREAM_COMMIT}.tar.gz"
 UPSTREAM_ARCHIVE_SHA256 = "003f8c85dcfeb2d91b3a6f97f43b74703d15131e987dfabb7f3d9aee7c0da2cf"

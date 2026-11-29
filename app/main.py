@@ -140,7 +140,7 @@ app.add_middleware(
 # Include the main router
 app.include_router(api_router)
 
-# GET /metrics for the caller sampler, plus timing of the synthesis routes
+# GET /metrics for whatever scrapes the service, plus timing of the synthesis routes
 install_metrics(app)
 
 
