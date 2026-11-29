@@ -1,0 +1,49 @@
+# One Chatterbox TTS service on an internal network. Build the image first (README, "Build"), then:
+#   docker compose -f compose.example.yml up -d
+# No host port: the voice library routes upload, rename and delete voices without authentication.
+# A caller on the same network posts to http://chatterbox-tts:4123/v1/audio/speech (contract/http.md).
+# The CPU image: chatterbox-cpu:local with DEVICE "cpu" and without the deploy block.
+name: chatterbox-tts-example
+
+services:
+  chatterbox-tts:
+    image: chatterbox-gpu:local
+    restart: unless-stopped
+    environment:
+      # "cuda" on the GPU image; "auto" picks CUDA when present, else the CPU.
+      DEVICE: "cuda"
+      # Pin one card by UUID (nvidia-smi -L); "all" exposes every card.
+      NVIDIA_VISIBLE_DEVICES: "all"
+      NVIDIA_DRIVER_CAPABILITIES: "compute,utility"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    volumes:
+      # The image's defaults: VOICE_LIBRARY_DIR, LONG_TEXT_DATA_DIR, MODEL_CACHE_DIR.
+      - chatterbox-voices:/voices
+      - chatterbox-longtext:/data/long_text_jobs
+      - chatterbox-cache:/cache
+    networks:
+      - tts
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4123/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # The model loads before /health answers.
+      start_period: 300s
+
+volumes:
+  chatterbox-voices:
+  chatterbox-longtext:
+  chatterbox-cache:
+
+networks:
+  tts:
+    internal: true
