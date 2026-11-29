@@ -37,7 +37,7 @@ frontend/src/
 
 - Users can change the API endpoint directly in the browser
 - Endpoint settings persist in localStorage
-- Default endpoint: `http://192.168.0.4:4123/v1`
+- Default endpoint: `http://localhost:4123/v1`
 - Click the endpoint URL to edit it inline
 
 ### 🎙️ Voice Management with Default Voice Support

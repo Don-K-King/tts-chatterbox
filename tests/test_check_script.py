@@ -80,7 +80,7 @@ def _skip_filter() -> tuple[str, str]:
     [
         ("SKIPPED [301] tests/conftest.py:113: API not available at http://localhost:4123. Please start the server first.", True),
         ("SKIPPED [18] tests/conftest.py:215: need --runslow option to run", True),
-        ("SKIPPED [1] tests/test_api.py:588: client /metrics contract not found at /x", False),
+        ("SKIPPED [1] tests/test_api.py:588: /metrics contract not found at /x", False),
         ("SKIPPED [1] tests/test_x.py:3: could not import 'torch': No module named 'torch'", False),
         ("SKIPPED [1] tests/conftest.py:113: API not available at http://localhost:4123. Please start the server first. later", False),
     ],
