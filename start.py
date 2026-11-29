@@ -35,7 +35,7 @@ def start_prod():
 def start_fullstack():
     """Start the full stack (API + Frontend) with Docker Compose"""
     print("🚀 Starting Chatterbox TTS API Full Stack (API + Frontend)...")
-    cmd = ["docker", "compose", "-f", "docker/docker-compose.yml", "--profile", "frontend", "up", "--build"]
+    cmd = ["docker", "compose", "-f", "docker/docker-compose.cpu.yml", "--profile", "frontend", "up", "--build"]
     subprocess.run(cmd)
 
 
@@ -78,16 +78,10 @@ app/
         └── config.py    # Configuration
 
 docker/                  # Docker files consolidated
-├── Dockerfile          # Standard Docker image
-├── Dockerfile.uv       # uv-optimized image
-├── Dockerfile.gpu      # GPU-enabled image
-├── Dockerfile.cpu      # CPU-only image
-├── Dockerfile.uv.gpu   # uv + GPU image
-├── docker-compose.yml  # Standard deployment
-├── docker-compose.uv.yml # uv deployment
-├── docker-compose.gpu.yml # GPU deployment
-├── docker-compose.uv.gpu.yml # uv + GPU deployment
-└── docker-compose.cpu.yml # CPU-only deployment
+├── Dockerfile.cpu       # CPU image
+├── Dockerfile.blackwell # CUDA 12.8 image
+├── docker-compose.cpu.yml # CPU deployment
+└── docker-compose.blackwell.yml # CUDA deployment
 
 tests/                   # Test suite
 ├── test_api.py         # API tests
