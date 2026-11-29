@@ -38,9 +38,14 @@
 
 ### 📦 Bundled Default Voices
 
-Dieses Repository kann ein kuratiertes Set an Standard-Stimmen aus `assets/default-voices/` ausliefern. Beim Start der Anwendung
-wird der Ordner automatisch nach `VOICE_LIBRARY_DIR` kopiert, wenn dort noch keine Dateien liegen. Die vollständige Schritt-für-
-Schritt-Anleitung findest du in [docs/DEFAULT_VOICE_LIBRARY_SETUP.md](docs/DEFAULT_VOICE_LIBRARY_SETUP.md).
+At startup the service copies the seed folder `assets/default-voices/` into `VOICE_LIBRARY_DIR` when that folder
+is still empty. The repository holds only the seed metadata (`voices.json`, `config.json`); the voice files are
+deployment data. An image build passes them as the named build context `chatterbox-default-voices` together with
+the voice manifest (`chatterbox-voices-manifest`, a JSON list of `{"file", "sha256", "protected"}`) and the voice
+alias file (`chatterbox-voice-aliases`); `scripts/bake_default_voices.py` copies each listed file and stops the build
+when its sha256 differs. At run time `VOICES_MANIFEST_FILE` names the voices that cannot be deleted, renamed or
+replaced, and `VOICE_ALIASES_FILE` maps requested names to a voice (`{"voice": ...}`) or to a language for the
+default voice prompt (`{"language": ...}`).
 
 > [!IMPORTANT]
 > `resemble-ai/chatterbox` is currently broken for non-CUDA setups (see [chatterbox issues](https://github.com/resemble-ai/chatterbox/issues))

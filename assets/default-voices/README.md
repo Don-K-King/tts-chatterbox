@@ -1,5 +1,9 @@
-# Default Voice Assets
+# Default voice seed
 
-Dieser Ordner ist der versionierte Speicherort fuer die Standard-Stimmen der Chatterbox TTS API. Lege hier die Audiodateien (z. B. `*.wav`, `*.mp3`, `*.flac`) sowie die dazugehoerige `voices.json` und optional `config.json` ab. Die Dateien werden beim ersten Start der Anwendung automatisch nach `VOICE_LIBRARY_DIR` (standardmaessig `./voices` bzw. `/voices` im Container) kopiert.
-
-Die Inhalte dieses Ordners sollen mit einem verifizierten Laufzeit-Container synchron gehalten werden, damit Deployments denselben Voice-Bestand wie die lokale Referenzumgebung erhalten. Wenn sich der Voice-Bestand im Container aendert, exportiere `/voices` erneut und aktualisiere diesen Ordner.
+At startup the service copies this folder into `VOICE_LIBRARY_DIR` when that
+folder is still empty (`app/core/voice_seed.py`). The repository keeps only the
+seed metadata here: `voices.json` (name, file and language of each default
+voice) and `config.json`. The audio files are deployment data: the image build
+copies them in from the named build context `chatterbox-default-voices`, each
+checked against the sha256 of the deployment's voice manifest
+(`scripts/bake_default_voices.py`).

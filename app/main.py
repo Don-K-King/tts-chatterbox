@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from app.core.tts_model import initialize_model, wait_for_warmup_completion
 from app.core.voice_aliases import get_voice_aliases
 from app.core.voice_library import get_voice_library
-from app.core.voice_protection import validate_protected_voices
+from app.core.voice_protection import protected_voices, validate_protected_voices
 from app.core.voice_seed import ensure_default_voices_seeded
 from app.core.background_tasks import start_background_processor, stop_background_processor
 from app.api.router import api_router
@@ -37,9 +37,10 @@ async def lifespan(app: FastAPI):
     # Startup
     print(ascii_art)
     
-    # A deployment's alias file is read before anything else: a malformed one
-    # stops the start instead of serving without the aliases.
+    # A deployment's alias file and voice manifest are read before anything
+    # else: a malformed one stops the start instead of serving without them.
     get_voice_aliases(Config.VOICE_ALIASES_FILE)
+    protected_voices()
 
     # Seed voice library with bundled defaults (if necessary)
     ensure_default_voices_seeded(force=False)

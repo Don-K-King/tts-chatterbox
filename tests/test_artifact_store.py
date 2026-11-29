@@ -45,11 +45,14 @@ def check_api_health():
     yield
 
 # Every build target, with the named contexts its Dockerfile mounts: the model
-# images their weights, the PKUSEG model, their Python wheels and the source
-# archive of the pinned chatterbox commit; the frontend its npm packages.
+# images their weights, the PKUSEG model, their Python wheels, the source
+# archive of the pinned chatterbox commit and the default voices; the frontend
+# its npm packages.
 # Spelled out rather than read from the manifest: an expectation derived from
 # the file under test agrees with any edit, a deletion included.
-MODEL_CONTEXTS = {"chatterbox-model", "pkuseg-model", "chatterbox-wheels", "chatterbox-src"}
+MODEL_CONTEXTS = {
+    "chatterbox-model", "pkuseg-model", "chatterbox-wheels", "chatterbox-src", "chatterbox-default-voices",
+}
 TARGET_CONTEXTS = {
     "chatterbox-cpu": MODEL_CONTEXTS,
     "chatterbox-gpu": MODEL_CONTEXTS,
@@ -61,10 +64,12 @@ TARGET_ITEMS = {
     "chatterbox-cpu": {
         "chatterbox-model": "chatterbox-v3", "pkuseg-model": "pkuseg-spacy-ontonotes",
         "chatterbox-wheels": "chatterbox-wheels-cpu", "chatterbox-src": "chatterbox-src",
+        "chatterbox-default-voices": "chatterbox-default-voices",
     },
     "chatterbox-gpu": {
         "chatterbox-model": "chatterbox-v3", "pkuseg-model": "pkuseg-spacy-ontonotes",
         "chatterbox-wheels": "chatterbox-wheels-gpu", "chatterbox-src": "chatterbox-src",
+        "chatterbox-default-voices": "chatterbox-default-voices",
     },
     "chatterbox-frontend": {"chatterbox-frontend-npm": "chatterbox-frontend-npm"},
 }
@@ -758,8 +763,9 @@ def test_no_model_build_path_can_download(key):
 
 
 # Named contexts a model Dockerfile reads that the deployment passes, not the
-# store (tests/test_voice_aliases_unit.py holds their rules).
-STACK_CONTEXTS = {"chatterbox-voice-aliases"}
+# store (tests/test_voice_aliases_unit.py and tests/test_default_voices_store.py hold
+# their rules).
+STACK_CONTEXTS = {"chatterbox-voice-aliases", "chatterbox-voices-manifest"}
 
 
 @pytest.mark.parametrize("key", sorted(MODEL_DOCKERFILES))

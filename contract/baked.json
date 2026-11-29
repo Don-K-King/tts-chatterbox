@@ -1,5 +1,5 @@
 {
-  "note": "What both model images of this repository carry: the six model files at the revision the store pins, one PKUSEG model folder, the default voices, the app entry module, the default voice sample, the build lock and the upstream source pin.",
+  "note": "What both model images of this repository carry: the six model files at the revision the store pins, one PKUSEG model folder, the seed metadata of the default voices (the voice files themselves are deployment data, baked against the deployment's voice manifest), the app entry module, the default voice sample, the build lock and the upstream source pin.",
   "entries": [
     {"path": "/opt/chatterbox-models/v3", "min_count": 6},
     {"path": "/opt/chatterbox-models/v3/Cangjie5_TC.json", "sha256": "7073fd9de919443ae88e0bd2449917a65fe54898a4413ed1edcc4b67f28bce8c"},
@@ -9,7 +9,7 @@
     {"path": "/opt/chatterbox-models/v3/t3_mtl23ls_v3.safetensors", "sha256": "5abca8321ede76f8e61f1cc0d19aea6c946b28871017ce8726f8a69203f05953"},
     {"path": "/opt/chatterbox-models/v3/ve.pt", "sha256": "4b16d836bc598509860f6fa068165a8bb5e9ac84f05582dfcf278a5a372879f1"},
     {"path": "/opt/pkuseg", "min_count": 1},
-    {"path": "/app/assets/default-voices", "min_count": 19},
+    {"path": "/app/assets/default-voices", "min_count": 2},
     {"path": "/app/main.py", "sha256": "3cdcf36b12d82c98868fa7896b77a18191aee3df2d255ca55372fbc5da1f2d7a"},
     {"path": "/app/voice-sample.mp3", "sha256": "ea938f1f47acd2bd53af1e5b87ed5c9d5d66a65e1e45ab2cbe6422ba869394e1"},
     {"path": "/tmp/requirements-build.txt", "sha256": "f9a886495f830b8e7b38ad7b93a7d2bdd5afe5a2adce0b7a12e0ef4dd5bf689e"},

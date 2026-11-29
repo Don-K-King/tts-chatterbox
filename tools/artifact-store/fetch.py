@@ -6,7 +6,10 @@ each item of ``manifest.json`` at its pinned revision. Image builds read it as
 named BuildKit contexts (``contexts`` below) and never contact Hugging Face,
 GitHub, PyPI, the PyTorch index or the npm registry; only a MISSING file is downloaded, then
 verified by size and sha256. A present file is never downloaded again - a wrong
-one is an error. Every file entry names the ``url`` it is downloaded from.
+one is an error. Every file entry names the ``url`` it is downloaded from, or,
+for a file without a public source, ``git``: the commit and path of this
+repository's own history it is restored from (an item of such files has
+``source: "git"``; a checkout without that history cannot restore them).
 
 Standard library only: the build host runs this with the system python,
 from a commit export of this repository and with ``ARTIFACT_STORE`` naming the
@@ -113,6 +116,19 @@ def _safe_relative(value: Any) -> bool:
     return not path.is_absolute() and all(part not in ("", ".", "..") for part in path.parts)
 
 
+def git_problems(origin: Any) -> list[str]:
+    """Defects of a file entry's ``git`` origin; empty means well-formed."""
+
+    if not isinstance(origin, dict) or sorted(origin) != ["commit", "path"]:
+        return ["git must hold exactly commit and path"]
+    problems = []
+    if not isinstance(origin["commit"], str) or not HEX40.match(origin["commit"]):
+        problems.append("git.commit must be a 40-hex commit")
+    if not _safe_relative(origin["path"]):
+        problems.append("git.path must be a relative path inside the repository")
+    return problems
+
+
 def manifest_problems(manifest: Any) -> list[str]:
     """Every structural defect of a manifest; empty means well-formed."""
 
@@ -137,7 +153,14 @@ def manifest_problems(manifest: Any) -> list[str]:
         elif name in names:
             problems.append(f"{label}: duplicate name")
         names.add(str(name))
-        if not isinstance(item.get("source"), str) or not item["source"].startswith("https://"):
+        files_list = item.get("files") if isinstance(item.get("files"), list) else []
+        from_git = bool(files_list) and all(isinstance(e, dict) and "git" in e for e in files_list)
+        if from_git:
+            if item.get("source") != "git":
+                problems.append(f"{label}: an item of git files has source git")
+        elif item.get("source") == "git":
+            problems.append(f"{label}: source git needs every file to name its git origin")
+        elif not isinstance(item.get("source"), str) or not item["source"].startswith("https://"):
             problems.append(f"{label}: source must be an https URL")
         revision = item.get("revision")
         if not isinstance(revision, str) or not revision.strip():
@@ -200,7 +223,13 @@ def manifest_problems(manifest: Any) -> list[str]:
             elif path in seen:
                 problems.append(f"{label}: duplicate file path {path!r}")
             seen.add(str(path))
-            if not isinstance(entry.get("url"), str) or not entry["url"].startswith("https://"):
+            if ("url" in entry) == ("git" in entry):
+                problems.append(f"{label}: {path}: a file names exactly one of url and git")
+            elif "git" in entry:
+                problems += [f"{label}: {path}: {problem}" for problem in git_problems(entry["git"])]
+                if layout == "wheelhouse":
+                    problems.append(f"{label}: {path}: a wheelhouse file comes from a url, never from git")
+            elif not isinstance(entry.get("url"), str) or not entry["url"].startswith("https://"):
                 problems.append(f"{label}: {path}: url must be https")
             elif layout == "wheelhouse" and (
                 "/" in str(path)
@@ -337,6 +366,39 @@ def download(url: str, target: Path, size: int, sha256: str, opener=urllib.reque
     os.replace(part, target)
 
 
+def _git_environment() -> dict[str, str]:
+    """The caller's environment without GIT_*: a hook's GIT_DIR would point git
+    at another repository than the one named by -C."""
+
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
+def restore_from_git(repo_root: Path, origin: dict[str, str], target: Path, size: int, sha256: str) -> None:
+    """Write ``<commit>:<path>`` of the repository at ``repo_root`` to ``target``, verified."""
+
+    commit, path = origin["commit"], origin["path"]
+    hint = (f"no public source: restore it from commit {commit[:12]} of this repository's "
+            "history (a checkout that holds that commit)")
+    if not (repo_root / ".git").exists():
+        raise StoreError(f"{target.name}: {repo_root} has no git history - {hint}")
+    try:
+        done = subprocess.run(["git", "-C", str(repo_root), "cat-file", "blob", f"{commit}:{path}"],
+                              env=_git_environment(), capture_output=True, check=False, timeout=TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise StoreError(f"{target.name}: git failed ({exc}) - {hint}") from exc
+    if done.returncode != 0:
+        raise StoreError(f"{target.name}: {commit[:12]}:{path} not in {repo_root} - {hint}")
+    data = done.stdout
+    if len(data) != size:
+        raise StoreError(f"{target.name}: size {len(data)} != pinned {size}")
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise StoreError(f"{target.name}: sha256 {hashlib.sha256(data).hexdigest()} != pinned {sha256}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(target.name + ".part")
+    part.write_bytes(data)
+    os.replace(part, target)
+
+
 def select_items(manifest: dict[str, Any], names: Iterable[str] = (), targets: Iterable[str] = ()) -> list[dict[str, Any]]:
     names, targets = list(names), list(targets)
     items = manifest["items"]
@@ -356,7 +418,8 @@ def select_items(manifest: dict[str, Any], names: Iterable[str] = (), targets: I
     return chosen
 
 
-def ensure(items: list[dict[str, Any]], store: Path, full_verify: bool = False, log=print, opener=urllib.request.urlopen) -> None:
+def ensure(items: list[dict[str, Any]], store: Path, full_verify: bool = False, log=print,
+           opener=urllib.request.urlopen, repo_root: Path = REPO_ROOT) -> None:
     """Make every file of ``items`` present and verified; download only what is missing."""
 
     state = State(store)
@@ -373,6 +436,11 @@ def ensure(items: list[dict[str, Any]], store: Path, full_verify: bool = False, 
                             f"{target}: present but sha256 {actual} != pinned {entry['sha256']}. "
                             "Delete the file and re-run; it is never overwritten silently."
                         )
+                    state.remember(target, entry["sha256"])
+                    continue
+                if "git" in entry:
+                    log(f"[artifact-store] restoring {item['name']}: {entry['path']} from git")
+                    restore_from_git(repo_root, entry["git"], target, entry["size"], entry["sha256"])
                     state.remember(target, entry["sha256"])
                     continue
                 log(f"[artifact-store] fetching {item['name']}: {entry['path']} ({entry['size']:,} bytes)")

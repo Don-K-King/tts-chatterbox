@@ -47,7 +47,7 @@ def test_git_ignores_the_store(tmp_path):
 
 def test_the_docker_build_context_excludes_the_store():
     """The store line must come after every `!` line of the root .dockerignore,
-    or a later re-include (`!assets/default-voices/*.wav`) could let part of it back in."""
+    or a later re-include (`!voice-sample.mp3`) could let part of it back in."""
 
     lines = [
         line.strip()

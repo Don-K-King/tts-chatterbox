@@ -1,30 +1,81 @@
-"""Protected bundled voices: never deleted, renamed, replaced or re-labelled."""
+"""Protected bundled voices: never deleted, renamed, replaced or re-labelled.
+
+Which voices are protected, and their sha256, comes from the voice manifest a
+deployment supplies (``VOICES_MANIFEST_FILE``): a JSON list of
+``{"file": "<name>.wav", "sha256": "<64 hex>", "protected": true|false}``, the
+voice name being the file name without its extension. Unset or empty: no
+protected voice. Set but unreadable or malformed: ``VoiceManifestError`` at
+startup.
+"""
 
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from pathlib import Path
-from typing import Final
+from types import MappingProxyType
+from typing import Any, Mapping, Optional
 
-PROTECTED_VOICE_HASHES: Final[dict[str, str]] = {
-    "ar_pat": "2f37af9bea1502a5eb6af9e7cd9497d7feec4101c42a7a974e4a8e3f2e5da9f8",
-    "da_pat": "8e9e317cc49c1ff27d3a33fea1e100c5f274b31463c5293b1133d6e3a15a6220",
-    "de_pat1": "65d9a67c65cd2b4ed4b492c48453c1376e1c4d1111bd6cf4dcce767ecff0a580",
-    "el_pat": "c8d0ea459d896f354ec89aa514491f7ae670e1d97a0a3a234739b955c1c54f40",
-    "es_pat": "0941c016e3df99a2f44091ba3d0855bebe8968b95a111e03084b2dea76dfbf62",
-    "fi_pat": "4fd33906ae685b8127e6330a47e6dc4af007fac6b238bedb501fb5b666b15364",
-    "fr_pat": "ddc05a0a3c8f7a10e80496b4d9461f6b6295fa27c4ab0815acfd25347ffbd487",
-    "he_pat": "232924a9e4844fe7d1278650032215c22baaf6bddd4bc33aa8031418f23f310a",
-    "hi_pat": "f2a1d18739bb17c188820756b7868ba60aee87efe1950dd8b93ca9a881bdf492",
-    "it_pat": "d62a9de89fcb901e45d8d0a9e2525494156bb9b064d34140e65dd40af7c1951d",
-    "ja_pat": "62f70c286aba8b9a0112fc066c146c00a454c514d632fdcefc4101cc37c9a8e7",
-    "nl_pat": "87adeef80ab9ef2c8bbe8207750edd530890ba558b4ef418ee7b36e1cd2cd007",
-    "no_pat": "b052408ab10fd3e4ee04e5db61eabce5f889c181801de60d4f4b17f7fc136cf3",
-    "pl_pat": "f8eb4f1797534b89fb360510b739b9039e3622ab8855084979873bab3c67d747",
-    "pt_pat": "08418dc0a51b38e9bd74b8bd19ad92c2258bc53feb94d85171a5450e11a5354a",
-    "ru_pat": "f84cf7110b1724f7de8381efb7bd81ae7178033936817ee4a6b3efa59c50b400",
-    "tr_pat": "8b36c483c8631161963ad07fbcf069c2be186e1e3003f85798b341c36c1c4676",
-}
+from app.config import Config
+
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.wav$")
+
+
+class VoiceManifestError(ValueError):
+    """The voice manifest is unreadable or not of the documented shape."""
+
+
+def parse_voice_manifest(data: Any) -> Mapping[str, str]:
+    """Protected voice name -> sha256, from the decoded JSON of a manifest."""
+
+    if not isinstance(data, list):
+        raise VoiceManifestError("the voice manifest must hold one JSON list")
+    protected: dict[str, str] = {}
+    seen: set[str] = set()
+    for entry in data:
+        if not isinstance(entry, dict) or set(entry) != {"file", "sha256", "protected"}:
+            raise VoiceManifestError(f"expected exactly file, sha256 and protected: {entry!r}")
+        name, digest, flag = entry["file"], entry["sha256"], entry["protected"]
+        if not isinstance(name, str) or not _FILE.match(name):
+            raise VoiceManifestError(f"file must be a plain <name>.wav: {name!r}")
+        if name in seen:
+            raise VoiceManifestError(f"{name}: listed twice")
+        seen.add(name)
+        if not isinstance(digest, str) or not _SHA256.match(digest):
+            raise VoiceManifestError(f"{name}: sha256 must be 64 lower-case hex")
+        if not isinstance(flag, bool):
+            raise VoiceManifestError(f"{name}: protected must be true or false")
+        if flag:
+            protected[name[: -len(".wav")]] = digest
+    return MappingProxyType(protected)
+
+
+def load_voice_manifest(path: Optional[str]) -> Mapping[str, str]:
+    """The protected voices of the manifest at ``path``; none for an unset path."""
+
+    if not path:
+        return MappingProxyType({})
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise VoiceManifestError(f"cannot read the voice manifest {path}: {exc}") from exc
+    return parse_voice_manifest(data)
+
+
+_loaded: Optional[tuple[str, Mapping[str, str]]] = None
+
+
+def protected_voices() -> Mapping[str, str]:
+    """Protected voice name -> sha256 of ``Config.VOICES_MANIFEST_FILE``, read once per path."""
+
+    global _loaded
+    path = Config.VOICES_MANIFEST_FILE or ""
+    if _loaded is None or _loaded[0] != path:
+        _loaded = (path, load_voice_manifest(path))
+    return _loaded[1]
+
 
 class ProtectedVoiceError(RuntimeError):
     """Raised when a mutation targets a protected bundled voice."""
@@ -58,7 +109,7 @@ class ProtectedVoiceValidationError(RuntimeError):
 def is_protected_voice(voice_name: str) -> bool:
     """Return whether ``voice_name`` identifies a protected bundled voice."""
 
-    return voice_name in PROTECTED_VOICE_HASHES
+    return voice_name in protected_voices()
 
 
 def _sha256(path: Path) -> str:
@@ -76,7 +127,7 @@ def validate_protected_voices(voice_dir: str | Path) -> None:
     missing = []
     changed = []
 
-    for voice_name, expected_hash in PROTECTED_VOICE_HASHES.items():
+    for voice_name, expected_hash in protected_voices().items():
         voice_path = directory / f"{voice_name}.wav"
         if not voice_path.is_file():
             missing.append(voice_name)

@@ -11,7 +11,6 @@ import asyncio
 import hashlib
 import importlib.util
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -23,10 +22,13 @@ with isolated_tts_imports():
     from app.api.endpoints import health, speech, status, voices
     from app.config import Config
     from app.core.voice_library import VoiceLibrary
+    from app.core import voice_protection
     from app.core.voice_protection import (
-        PROTECTED_VOICE_HASHES,
         ProtectedVoiceError,
         ProtectedVoiceValidationError,
+        VoiceManifestError,
+        load_voice_manifest,
+        parse_voice_manifest,
         validate_protected_voices,
     )
     from app.models.responses import HealthResponse, TTSStatusResponse
@@ -52,32 +54,34 @@ def alias_file(tmp_path, monkeypatch):
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_VOICE_DIR = ROOT / "assets" / "default-voices"
-EXPECTED_PROTECTED_VOICE_HASHES = {
-    "ar_pat": "2f37af9bea1502a5eb6af9e7cd9497d7feec4101c42a7a974e4a8e3f2e5da9f8",
-    "da_pat": "8e9e317cc49c1ff27d3a33fea1e100c5f274b31463c5293b1133d6e3a15a6220",
-    "de_pat1": "65d9a67c65cd2b4ed4b492c48453c1376e1c4d1111bd6cf4dcce767ecff0a580",
-    "el_pat": "c8d0ea459d896f354ec89aa514491f7ae670e1d97a0a3a234739b955c1c54f40",
-    "es_pat": "0941c016e3df99a2f44091ba3d0855bebe8968b95a111e03084b2dea76dfbf62",
-    "fi_pat": "4fd33906ae685b8127e6330a47e6dc4af007fac6b238bedb501fb5b666b15364",
-    "fr_pat": "ddc05a0a3c8f7a10e80496b4d9461f6b6295fa27c4ab0815acfd25347ffbd487",
-    "he_pat": "232924a9e4844fe7d1278650032215c22baaf6bddd4bc33aa8031418f23f310a",
-    "hi_pat": "f2a1d18739bb17c188820756b7868ba60aee87efe1950dd8b93ca9a881bdf492",
-    "it_pat": "d62a9de89fcb901e45d8d0a9e2525494156bb9b064d34140e65dd40af7c1951d",
-    "ja_pat": "62f70c286aba8b9a0112fc066c146c00a454c514d632fdcefc4101cc37c9a8e7",
-    "nl_pat": "87adeef80ab9ef2c8bbe8207750edd530890ba558b4ef418ee7b36e1cd2cd007",
-    "no_pat": "b052408ab10fd3e4ee04e5db61eabce5f889c181801de60d4f4b17f7fc136cf3",
-    "pl_pat": "f8eb4f1797534b89fb360510b739b9039e3622ab8855084979873bab3c67d747",
-    "pt_pat": "08418dc0a51b38e9bd74b8bd19ad92c2258bc53feb94d85171a5450e11a5354a",
-    "ru_pat": "f84cf7110b1724f7de8381efb7bd81ae7178033936817ee4a6b3efa59c50b400",
-    "tr_pat": "8b36c483c8631161963ad07fbcf069c2be186e1e3003f85798b341c36c1c4676",
-}
+# Neutral stand-ins for a deployment's bundled voices: two protected, one not.
+PROTECTED_PAYLOADS = {"voice_one": b"RIFF-one" * 64, "voice_two": b"RIFF-two" * 32}
+UNPROTECTED_PAYLOAD = b"RIFF-free" * 16
+
+
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture(autouse=True)
+def voice_manifest(tmp_path, monkeypatch):
+    """Every case runs with a voice manifest of the stand-in voices."""
+
+    path = tmp_path / "voices-manifest.json"
+    entries = [
+        {"file": f"{name}.wav", "sha256": _digest(data), "protected": True}
+        for name, data in PROTECTED_PAYLOADS.items()
+    ]
+    entries.append({"file": "voice_free.wav", "sha256": _digest(UNPROTECTED_PAYLOAD), "protected": False})
+    path.write_text(json.dumps(entries), encoding="utf-8")
+    monkeypatch.setattr(Config, "VOICES_MANIFEST_FILE", str(path))
+    return path
 
 
 def _copy_protected_voices(target: Path) -> None:
     target.mkdir()
-    for voice_name in EXPECTED_PROTECTED_VOICE_HASHES:
-        shutil.copy2(DEFAULT_VOICE_DIR / f"{voice_name}.wav", target)
+    for voice_name, data in PROTECTED_PAYLOADS.items():
+        (target / f"{voice_name}.wav").write_bytes(data)
 
 
 def _directory_snapshot(directory: Path) -> dict[str, tuple[str, int]]:
@@ -119,17 +123,51 @@ def _voice_metadata(name: str, path: Path, language: str = "en") -> dict:
     }
 
 
-def test_protected_voice_manifest_pins_exact_names_and_sha256_values():
-    assert PROTECTED_VOICE_HASHES == EXPECTED_PROTECTED_VOICE_HASHES
-
-
-def test_protected_voice_manifest_matches_bundled_assets():
-    actual = {
-        path.stem: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in DEFAULT_VOICE_DIR.glob("*.wav")
+def test_the_manifest_protects_exactly_its_protected_entries():
+    assert dict(voice_protection.protected_voices()) == {
+        name: _digest(data) for name, data in PROTECTED_PAYLOADS.items()
     }
+    assert voice_protection.is_protected_voice("voice_one")
+    assert not voice_protection.is_protected_voice("voice_free")
 
-    assert actual == EXPECTED_PROTECTED_VOICE_HASHES
+
+def test_without_a_manifest_nothing_is_protected(monkeypatch, tmp_path):
+    monkeypatch.setattr(Config, "VOICES_MANIFEST_FILE", "")
+    assert dict(voice_protection.protected_voices()) == {}
+    validate_protected_voices(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        [{"file": "a.wav", "sha256": "0" * 64}],
+        [{"file": "a.wav", "sha256": "0" * 64, "protected": "yes"}],
+        [{"file": "a.mp3", "sha256": "0" * 64, "protected": True}],
+        [{"file": "sub/a.wav", "sha256": "0" * 64, "protected": True}],
+        [{"file": "a.wav", "sha256": "ABC", "protected": True}],
+        [{"file": "a.wav", "sha256": "0" * 64, "protected": True}] * 2,
+    ],
+)
+def test_a_malformed_manifest_is_refused(data):
+    with pytest.raises(VoiceManifestError):
+        parse_voice_manifest(data)
+
+
+def test_an_unreadable_manifest_is_refused(tmp_path):
+    with pytest.raises(VoiceManifestError, match="cannot read"):
+        load_voice_manifest(str(tmp_path / "absent.json"))
+
+
+def test_config_reads_the_manifest_path_from_the_environment():
+    source = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
+    assert "VOICES_MANIFEST_FILE = os.getenv('VOICES_MANIFEST_FILE', '')" in source
+
+
+def test_startup_reads_the_manifest_before_it_seeds_the_library():
+    source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    lifespan = source[source.index("async def lifespan"):]
+    assert 0 <= lifespan.index("protected_voices()") < lifespan.index("ensure_default_voices_seeded(")
 
 
 def test_validate_protected_voices_accepts_exact_files_without_mutation(tmp_path):
@@ -145,37 +183,37 @@ def test_validate_protected_voices_accepts_exact_files_without_mutation(tmp_path
 def test_validate_protected_voices_reports_missing_names_without_mutation(tmp_path):
     voice_dir = tmp_path / "voices"
     _copy_protected_voices(voice_dir)
-    (voice_dir / "de_pat1.wav").unlink()
+    (voice_dir / "voice_one.wav").unlink()
     before = _directory_snapshot(voice_dir)
 
     with pytest.raises(ProtectedVoiceValidationError) as exc_info:
         validate_protected_voices(voice_dir)
 
-    assert exc_info.value.missing == ("de_pat1",)
+    assert exc_info.value.missing == ("voice_one",)
     assert exc_info.value.changed == ()
-    assert "missing: de_pat1" in str(exc_info.value)
+    assert "missing: voice_one" in str(exc_info.value)
     assert _directory_snapshot(voice_dir) == before
 
 
 def test_validate_protected_voices_reports_changed_names_without_mutation(tmp_path):
     voice_dir = tmp_path / "voices"
     _copy_protected_voices(voice_dir)
-    (voice_dir / "fr_pat.wav").write_bytes(b"tampered")
+    (voice_dir / "voice_two.wav").write_bytes(b"tampered")
     before = _directory_snapshot(voice_dir)
 
     with pytest.raises(ProtectedVoiceValidationError) as exc_info:
         validate_protected_voices(voice_dir)
 
     assert exc_info.value.missing == ()
-    assert exc_info.value.changed == ("fr_pat",)
-    assert "changed: fr_pat" in str(exc_info.value)
+    assert exc_info.value.changed == ("voice_two",)
+    assert "changed: voice_two" in str(exc_info.value)
     assert _directory_snapshot(voice_dir) == before
 
 
 def test_validate_protected_voices_ignores_additional_user_voices(tmp_path):
     voice_dir = tmp_path / "voices"
     _copy_protected_voices(voice_dir)
-    (voice_dir / "speaker_voice.wav").write_bytes(b"user-owned")
+    (voice_dir / "user_voice.wav").write_bytes(b"user-owned")
     before = _directory_snapshot(voice_dir)
 
     validate_protected_voices(voice_dir)
@@ -187,22 +225,22 @@ def test_missing_protected_voice_is_not_removed_from_metadata_by_list_or_get(
     tmp_path,
 ):
     library_dir = tmp_path / "library"
-    missing_path = library_dir / "de_pat1.wav"
+    missing_path = library_dir / "voice_one.wav"
     metadata_file = _write_library_metadata(
         library_dir,
-        {"de_pat1": _voice_metadata("de_pat1", missing_path, language="de")},
+        {"voice_one": _voice_metadata("voice_one", missing_path, language="de")},
     )
     metadata_before = metadata_file.read_bytes()
     library = VoiceLibrary(library_dir=str(library_dir))
 
     listed = library.list_voices()
-    path = library.get_voice_path("de_pat1")
-    info = library.get_voice_info("de_pat1")
+    path = library.get_voice_path("voice_one")
+    info = library.get_voice_info("voice_one")
 
     assert listed == []
     assert path is None
     assert info is None
-    assert "de_pat1" in library._metadata["voices"]
+    assert "voice_one" in library._metadata["voices"]
     assert metadata_file.read_bytes() == metadata_before
 
 
@@ -227,15 +265,15 @@ def test_unknown_voice_keeps_existing_default_english_fallback(monkeypatch):
 
 
 def test_real_mapper_voice_takes_precedence_over_fallback(monkeypatch, alias_file):
-    alias_file({"en_pat": {"language": "en"}})
+    alias_file({"missing_en": {"language": "en"}})
 
     class PopulatedVoiceLibrary:
         def get_voice_path(self, voice_name):
-            assert voice_name == "en_pat"
+            assert voice_name == "missing_en"
             return "/voices/real-en.wav"
 
         def get_voice_language(self, voice_name):
-            assert voice_name == "en_pat"
+            assert voice_name == "missing_en"
             return "fr"
 
         def resolve_voice_name(self, _voice_name):
@@ -243,7 +281,7 @@ def test_real_mapper_voice_takes_precedence_over_fallback(monkeypatch, alias_fil
 
     monkeypatch.setattr(speech, "get_voice_library", PopulatedVoiceLibrary)
 
-    assert speech.resolve_voice_path_and_language("en_pat") == (
+    assert speech.resolve_voice_path_and_language("missing_en") == (
         "/voices/real-en.wav",
         "fr",
     )
@@ -252,7 +290,7 @@ def test_real_mapper_voice_takes_precedence_over_fallback(monkeypatch, alias_fil
 @pytest.mark.parametrize("operation", ("delete", "rename"))
 def test_core_rejects_protected_voice_mutation(tmp_path, operation):
     library_dir = tmp_path / "library"
-    voice_path = library_dir / "de_pat1.wav"
+    voice_path = library_dir / "voice_one.wav"
     library_dir.mkdir()
     voice_path.write_bytes(b"protected")
     metadata_file = library_dir / "voices.json"
@@ -260,7 +298,7 @@ def test_core_rejects_protected_voice_mutation(tmp_path, operation):
         json.dumps(
             {
                 "voices": {
-                    "de_pat1": _voice_metadata("de_pat1", voice_path, language="de")
+                    "voice_one": _voice_metadata("voice_one", voice_path, language="de")
                 },
                 "version": "2.1",
             },
@@ -271,11 +309,11 @@ def test_core_rejects_protected_voice_mutation(tmp_path, operation):
     before_metadata = metadata_file.read_bytes()
     library = VoiceLibrary(library_dir=str(library_dir))
 
-    with pytest.raises(ProtectedVoiceError, match="de_pat1"):
+    with pytest.raises(ProtectedVoiceError, match="voice_one"):
         if operation == "delete":
-            library.delete_voice("de_pat1")
+            library.delete_voice("voice_one")
         else:
-            library.rename_voice("de_pat1", "renamed")
+            library.rename_voice("voice_one", "renamed")
 
     assert voice_path.read_bytes() == b"protected"
     assert metadata_file.read_bytes() == before_metadata
@@ -285,17 +323,17 @@ def test_core_rejects_rename_onto_protected_name_even_if_metadata_is_missing(
     tmp_path,
 ):
     library_dir = tmp_path / "library"
-    user_path = library_dir / "speaker.wav"
+    user_path = library_dir / "user_voice.wav"
     library_dir.mkdir()
-    user_path.write_bytes(b"speaker")
+    user_path.write_bytes(b"user_voice")
     _write_library_metadata(
         library_dir,
-        {"speaker": _voice_metadata("speaker", user_path)},
+        {"user_voice": _voice_metadata("user_voice", user_path)},
     )
     library = VoiceLibrary(library_dir=str(library_dir))
 
-    with pytest.raises(ProtectedVoiceError, match="de_pat1"):
-        library.rename_voice("speaker", "de_pat1")
+    with pytest.raises(ProtectedVoiceError, match="voice_one"):
+        library.rename_voice("user_voice", "voice_one")
 
     assert user_path.exists()
 
@@ -305,42 +343,42 @@ def test_core_rejects_upload_onto_protected_name_without_writing(tmp_path):
     _write_library_metadata(library_dir, {})
     library = VoiceLibrary(library_dir=str(library_dir))
 
-    with pytest.raises(ProtectedVoiceError, match="de_pat1"):
-        library.add_voice("de_pat1", b"replacement", "replacement.wav", "de")
+    with pytest.raises(ProtectedVoiceError, match="voice_one"):
+        library.add_voice("voice_one", b"replacement", "replacement.wav", "de")
 
-    assert not (library_dir / "de_pat1.wav").exists()
+    assert not (library_dir / "voice_one.wav").exists()
 
 
 def test_user_voice_remains_renameable_and_deletable(tmp_path):
     library_dir = tmp_path / "library"
-    user_path = library_dir / "speaker.wav"
+    user_path = library_dir / "user_voice.wav"
     library_dir.mkdir()
-    user_path.write_bytes(b"speaker")
+    user_path.write_bytes(b"user_voice")
     _write_library_metadata(
         library_dir,
-        {"speaker": _voice_metadata("speaker", user_path)},
+        {"user_voice": _voice_metadata("user_voice", user_path)},
     )
     library = VoiceLibrary(library_dir=str(library_dir))
 
-    assert library.rename_voice("speaker", "speaker-renamed") is True
-    renamed_path = library_dir / "speaker-renamed.wav"
+    assert library.rename_voice("user_voice", "user_voice-renamed") is True
+    renamed_path = library_dir / "user_voice-renamed.wav"
     assert renamed_path.exists()
-    assert library.delete_voice("speaker-renamed") is True
+    assert library.delete_voice("user_voice-renamed") is True
     assert not renamed_path.exists()
 
 
-@pytest.mark.parametrize("voice_name", ("de_pat1", "de_pat"))
+@pytest.mark.parametrize("voice_name", ("voice_one", "old_name"))
 def test_core_rejects_protected_voice_language_update(tmp_path, voice_name, alias_file):
-    alias_file({"de_pat": {"voice": "de_pat1"}})
+    alias_file({"old_name": {"voice": "voice_one"}})
     library_dir = tmp_path / "library"
-    protected_path = library_dir / "de_pat1.wav"
+    protected_path = library_dir / "voice_one.wav"
     library_dir.mkdir()
     protected_path.write_bytes(b"protected")
     _write_library_metadata(
         library_dir,
         {
-            "de_pat1": _voice_metadata(
-                "de_pat1",
+            "voice_one": _voice_metadata(
+                "voice_one",
                 protected_path,
                 language="de",
             )
@@ -348,32 +386,32 @@ def test_core_rejects_protected_voice_language_update(tmp_path, voice_name, alia
     )
     library = VoiceLibrary(library_dir=str(library_dir))
 
-    with pytest.raises(ProtectedVoiceError, match="de_pat1"):
+    with pytest.raises(ProtectedVoiceError, match="voice_one"):
         library.update_voice_language(voice_name, "fr")
 
-    assert library.get_voice_language("de_pat1") == "de"
+    assert library.get_voice_language("voice_one") == "de"
 
 
 def test_user_voice_language_remains_updateable(tmp_path):
     library_dir = tmp_path / "library"
-    user_path = library_dir / "speaker.wav"
+    user_path = library_dir / "user_voice.wav"
     library_dir.mkdir()
-    user_path.write_bytes(b"speaker")
+    user_path.write_bytes(b"user_voice")
     _write_library_metadata(
         library_dir,
-        {"speaker": _voice_metadata("speaker", user_path, language="en")},
+        {"user_voice": _voice_metadata("user_voice", user_path, language="en")},
     )
     library = VoiceLibrary(library_dir=str(library_dir))
 
-    assert library.update_voice_language("speaker", "fr") is True
-    assert library.get_voice_language("speaker") == "fr"
+    assert library.update_voice_language("user_voice", "fr") is True
+    assert library.get_voice_language("user_voice") == "fr"
 
 
 @pytest.mark.parametrize(
     ("endpoint", "args"),
     (
-        (voices.delete_voice, ("de_pat1",)),
-        (voices.rename_voice, ("de_pat1", "renamed")),
+        (voices.delete_voice, ("voice_one",)),
+        (voices.rename_voice, ("voice_one", "renamed")),
     ),
 )
 def test_api_returns_conflict_for_protected_voice_mutation(
@@ -397,14 +435,14 @@ def test_api_returns_conflict_for_protected_voice_mutation(
     assert exc_info.value.detail["error"]["type"] == "protected_voice_error"
 
 
-@pytest.mark.parametrize("voice_name", ("de_pat1", "de_pat"))
+@pytest.mark.parametrize("voice_name", ("voice_one", "old_name"))
 def test_api_returns_conflict_for_protected_voice_language_update(
     voice_name,
     monkeypatch,
 ):
     class ProtectedLibrary:
         def update_voice_language(self, name, _language):
-            raise ProtectedVoiceError("de_pat1" if name == "de_pat" else name)
+            raise ProtectedVoiceError("voice_one" if name == "old_name" else name)
 
     monkeypatch.setattr(voices, "get_voice_library", ProtectedLibrary)
     monkeypatch.setattr(voices, "is_multilingual", lambda: True)
