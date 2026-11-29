@@ -41,7 +41,9 @@ def _builds(compose: Path) -> list[tuple[str, str]]:
 
 
 def test_there_are_compose_files_to_check():
-    assert COMPOSE_FILES, "no docker/docker-compose*.yml found - the checks below read nothing"
+    assert COMPOSE_FILES, (
+        "no docker/docker-compose*.yml found - the checks below read nothing"
+    )
 
 
 @pytest.mark.parametrize("compose", COMPOSE_FILES, ids=lambda p: p.name)
@@ -57,6 +59,8 @@ def test_every_compose_file_a_helper_names_exists():
     named = []
     for helper in HELPERS:
         text = (REPO / helper).read_text(encoding="utf-8")
-        named += [(helper, m) for m in re.findall(r"docker/docker-compose[\w.-]*\.yml", text)]
+        named += [
+            (helper, m) for m in re.findall(r"docker/docker-compose[\w.-]*\.yml", text)
+        ]
     missing = [(helper, path) for helper, path in named if not (REPO / path).is_file()]
     assert missing == []

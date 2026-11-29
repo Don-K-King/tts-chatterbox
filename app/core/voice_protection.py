@@ -1,4 +1,4 @@
-"""Protected bundled voices and Client voice-name compatibility rules."""
+"""Protected bundled voices: never deleted, renamed, replaced or re-labelled."""
 
 from __future__ import annotations
 
@@ -25,15 +25,6 @@ PROTECTED_VOICE_HASHES: Final[dict[str, str]] = {
     "ru_pat": "f84cf7110b1724f7de8381efb7bd81ae7178033936817ee4a6b3efa59c50b400",
     "tr_pat": "8b36c483c8631161963ad07fbcf069c2be186e1e3003f85798b341c36c1c4676",
 }
-
-COMPATIBILITY_VOICE_ALIASES: Final[dict[str, str]] = {"de_pat": "de_pat1"}
-CLIENT_MAPPER_FALLBACK_LANGUAGES: Final[dict[str, str]] = {
-    "en_pat": "en",
-    "ko_pat": "ko",
-    "ms_pat": "ms",
-    "sv_pat": "sv",
-}
-
 
 class ProtectedVoiceError(RuntimeError):
     """Raised when a mutation targets a protected bundled voice."""

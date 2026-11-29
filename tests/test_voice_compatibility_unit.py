@@ -1,4 +1,8 @@
-"""Focused tests for the protected Client voice compatibility boundary."""
+"""The protected bundled voices and the voice-name rules around them.
+
+Every case builds its voice library below tmp_path and deletes only files it
+created there; a setup that fails halfway leaves tmp_path content only.
+"""
 
 from __future__ import annotations
 
@@ -26,6 +30,25 @@ with isolated_tts_imports():
         validate_protected_voices,
     )
     from app.models.responses import HealthResponse, TTSStatusResponse
+
+
+@pytest.fixture(autouse=True)
+def check_api_health():
+    """Replaces the session-wide live-server check of conftest.py: this gate needs no server."""
+    yield
+
+
+@pytest.fixture
+def alias_file(tmp_path, monkeypatch):
+    """Point Config at an alias file of the given content."""
+
+    def use(data) -> Path:
+        path = tmp_path / "voice-aliases.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        monkeypatch.setattr(Config, "VOICE_ALIASES_FILE", str(path))
+        return path
+
+    return use
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,80 +206,6 @@ def test_missing_protected_voice_is_not_removed_from_metadata_by_list_or_get(
     assert metadata_file.read_bytes() == metadata_before
 
 
-def test_compatibility_alias_resolves_in_populated_volume_without_persistence(
-    tmp_path,
-    monkeypatch,
-):
-    library_dir = tmp_path / "library"
-    german_path = library_dir / "de_pat1.wav"
-    user_path = library_dir / "speaker.wav"
-    library_dir.mkdir()
-    german_path.write_bytes(b"german")
-    user_path.write_bytes(b"speaker")
-    metadata_file = library_dir / "voices.json"
-    metadata_file.write_text(
-        json.dumps(
-            {
-                "voices": {
-                    "de_pat1": _voice_metadata("de_pat1", german_path, language="de"),
-                    "speaker": _voice_metadata("speaker", user_path, language="en"),
-                },
-                "version": "2.1",
-            },
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    metadata_before = metadata_file.read_bytes()
-    library = VoiceLibrary(library_dir=str(library_dir))
-    monkeypatch.setattr(speech, "get_voice_library", lambda: library)
-
-    voice_path, language = speech.resolve_voice_path_and_language("de_pat")
-
-    assert voice_path == str(german_path)
-    assert language == "de"
-    assert not (library_dir / "de_pat.wav").exists()
-    assert metadata_file.read_bytes() == metadata_before
-
-
-@pytest.mark.parametrize("voice_name", ("en_pat", "ko_pat", "ms_pat", "sv_pat"))
-def test_missing_mapper_voice_uses_default_prompt_and_exact_language(
-    voice_name,
-    monkeypatch,
-    caplog,
-):
-    class EmptyVoiceLibrary:
-        def get_voice_path(self, _voice_name):
-            return None
-
-        def get_voice_language(self, _voice_name):
-            return None
-
-        def resolve_voice_name(self, _voice_name):
-            return None
-
-    fallback_path = "/configured/fallback.wav"
-    monkeypatch.setattr(speech, "get_voice_library", EmptyVoiceLibrary)
-    monkeypatch.setattr(Config, "VOICE_SAMPLE_PATH", fallback_path)
-
-    with caplog.at_level("INFO", logger=speech.__name__):
-        result = speech.resolve_voice_path_and_language(voice_name)
-
-    assert result == (fallback_path, voice_name.removesuffix("_pat"))
-    record = next(
-        record
-        for record in caplog.records
-        if getattr(record, "event", None) == "voice_fallback"
-    )
-    assert record.levelname == "WARNING"
-    assert "voice_fallback" in record.getMessage()
-    assert f"requested_voice={voice_name}" in record.getMessage()
-    assert f"resolved_language={voice_name.removesuffix('_pat')}" in record.getMessage()
-    assert record.requested_voice == voice_name
-    assert record.resolved_language == voice_name.removesuffix("_pat")
-    assert record.fallback_path == fallback_path
-
-
 def test_unknown_voice_keeps_existing_default_english_fallback(monkeypatch):
     class EmptyVoiceLibrary:
         def get_voice_path(self, _voice_name):
@@ -277,7 +226,9 @@ def test_unknown_voice_keeps_existing_default_english_fallback(monkeypatch):
     )
 
 
-def test_real_mapper_voice_takes_precedence_over_fallback(monkeypatch):
+def test_real_mapper_voice_takes_precedence_over_fallback(monkeypatch, alias_file):
+    alias_file({"en_pat": {"language": "en"}})
+
     class PopulatedVoiceLibrary:
         def get_voice_path(self, voice_name):
             assert voice_name == "en_pat"
@@ -379,7 +330,8 @@ def test_user_voice_remains_renameable_and_deletable(tmp_path):
 
 
 @pytest.mark.parametrize("voice_name", ("de_pat1", "de_pat"))
-def test_core_rejects_protected_voice_language_update(tmp_path, voice_name):
+def test_core_rejects_protected_voice_language_update(tmp_path, voice_name, alias_file):
+    alias_file({"de_pat": {"voice": "de_pat1"}})
     library_dir = tmp_path / "library"
     protected_path = library_dir / "de_pat1.wav"
     library_dir.mkdir()

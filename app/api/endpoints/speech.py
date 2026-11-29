@@ -46,7 +46,7 @@ from app.core.tts_cache import (
     store_audio,
 )
 from app.core.tts_http_logging import build_tts_request_context, log_tts_provider_error
-from app.core.voice_protection import CLIENT_MAPPER_FALLBACK_LANGUAGES
+from app.core.voice_aliases import get_voice_aliases
 
 # Create router with aliasing support
 base_router = APIRouter()
@@ -271,7 +271,7 @@ def resolve_voice_path_and_language(voice_name: Optional[str]) -> tuple[str, str
     
     if voice_path is None:
         resolved_name = voice_lib.resolve_voice_name(voice_name)
-        fallback_language = CLIENT_MAPPER_FALLBACK_LANGUAGES.get(voice_name)
+        fallback_language = get_voice_aliases(Config.VOICE_ALIASES_FILE).languages.get(voice_name)
         if resolved_name is None and fallback_language is not None:
             logger.warning(
                 "voice_fallback requested_voice=%s resolved_language=%s "

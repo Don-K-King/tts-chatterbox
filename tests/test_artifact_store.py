@@ -757,6 +757,11 @@ def test_no_model_build_path_can_download(key):
     assert reads, f"{key}: no RUN mounts {READ_PROOF[key]} - the scan read nothing"
 
 
+# Named contexts a model Dockerfile reads that the deployment passes, not the
+# store (tests/test_voice_aliases_unit.py holds their rules).
+STACK_CONTEXTS = {"chatterbox-voice-aliases"}
+
+
 @pytest.mark.parametrize("key", sorted(MODEL_DOCKERFILES))
 def test_every_store_context_a_dockerfile_mounts_is_exactly_what_its_targets_get(key):
     text = (REPO / key).read_text(encoding="utf-8")
@@ -765,6 +770,8 @@ def test_every_store_context_a_dockerfile_mounts_is_exactly_what_its_targets_get
     # A build stage of the file itself (frontend: COPY --from=builder) is no store context.
     mounted -= set(re.findall(r"(?im)^FROM\s+(?!scratch\b)\S+\s+AS\s+([a-z0-9-]+)\s*$", text))
     expected = set().union(*(TARGET_CONTEXTS[t] for t in MODEL_DOCKERFILES[key]))
+    if key.startswith("docker/"):
+        expected |= STACK_CONTEXTS
     assert placeholders == expected, "every store context needs its empty stand-in stage"
     assert mounted == expected
 

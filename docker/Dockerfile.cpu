@@ -11,6 +11,10 @@ FROM scratch AS chatterbox-model
 FROM scratch AS pkuseg-model
 FROM scratch AS chatterbox-wheels
 FROM scratch AS chatterbox-src
+# Deployment data, passed as a named build context by whoever builds the image
+# and not part of the store: the voice alias file (app/core/voice_aliases.py).
+# Without it the COPY below fails - no image without the deployment's aliases.
+FROM scratch AS chatterbox-voice-aliases
 
 FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535
 
@@ -83,6 +87,7 @@ COPY app/ ./app/
 COPY main.py ./
 COPY assets/default-voices/ ./assets/default-voices/
 COPY voice-sample.mp3 ./voice-sample.mp3
+COPY --from=chatterbox-voice-aliases voice-aliases.json /app/config/voice-aliases.json
 RUN mkdir -p /cache /voices /data/long_text_jobs
 
 ENV PORT=4123
@@ -97,6 +102,7 @@ ENV MODEL_CACHE_DIR=/cache
 ENV CHATTERBOX_MODEL_DIR=/opt/chatterbox-models/v3
 ENV PKUSEG_HOME=/opt/pkuseg
 ENV VOICE_LIBRARY_DIR=/voices
+ENV VOICE_ALIASES_FILE=/app/config/voice-aliases.json
 ENV HOST=0.0.0.0
 ENV LONG_TEXT_DATA_DIR=/data/long_text_jobs
 ENV LONG_TEXT_MAX_LENGTH=100000

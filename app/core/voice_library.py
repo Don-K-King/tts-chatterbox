@@ -15,8 +15,8 @@ from typing import Dict, List, Optional
 import torchaudio as ta
 
 from app.config import Config
+from app.core.voice_aliases import get_voice_aliases
 from app.core.voice_protection import (
-    COMPATIBILITY_VOICE_ALIASES,
     ProtectedVoiceError,
     is_protected_voice,
 )
@@ -183,9 +183,9 @@ class VoiceLibrary:
         if is_protected_voice(voice_name):
             raise ProtectedVoiceError(voice_name)
 
-        if voice_name in COMPATIBILITY_VOICE_ALIASES:
+        if voice_name in get_voice_aliases(Config.VOICE_ALIASES_FILE).voices:
             raise FileExistsError(
-                f"Name '{voice_name}' is reserved as a compatibility alias"
+                f"Name '{voice_name}' is reserved as a voice alias"
             )
 
         if not language or not language.strip():
@@ -333,9 +333,9 @@ class VoiceLibrary:
         if is_protected_voice(new_name):
             raise ProtectedVoiceError(new_name)
 
-        if new_name in COMPATIBILITY_VOICE_ALIASES:
+        if new_name in get_voice_aliases(Config.VOICE_ALIASES_FILE).voices:
             raise FileExistsError(
-                f"Name '{new_name}' is reserved as a compatibility alias"
+                f"Name '{new_name}' is reserved as a voice alias"
             )
 
         invalid_chars = ["/", "\\", ":", "*", "?", '"', "<", ">", "|"]
@@ -480,9 +480,9 @@ class VoiceLibrary:
         if alias in self._metadata["voices"]:
             raise FileExistsError(f"Alias '{alias}' conflicts with existing voice name")
 
-        if alias in COMPATIBILITY_VOICE_ALIASES:
+        if alias in get_voice_aliases(Config.VOICE_ALIASES_FILE).voices:
             raise FileExistsError(
-                f"Alias '{alias}' is reserved as a compatibility alias"
+                f"Alias '{alias}' is reserved as a voice alias"
             )
 
         existing_voice = self._get_voice_by_alias(alias)
@@ -527,7 +527,7 @@ class VoiceLibrary:
             names.extend(metadata.get("aliases", []))
         names.extend(
             alias
-            for alias, target in COMPATIBILITY_VOICE_ALIASES.items()
+            for alias, target in get_voice_aliases(Config.VOICE_ALIASES_FILE).voices.items()
             if target in self._metadata.get("voices", {})
         )
         return names
@@ -535,9 +535,9 @@ class VoiceLibrary:
     def resolve_voice_name(self, name_or_alias: str) -> Optional[str]:
         """Resolve a name or alias to the actual voice name."""
 
-        compatibility_target = COMPATIBILITY_VOICE_ALIASES.get(name_or_alias)
-        if compatibility_target in self._metadata.get("voices", {}):
-            return compatibility_target
+        alias_target = get_voice_aliases(Config.VOICE_ALIASES_FILE).voices.get(name_or_alias)
+        if alias_target in self._metadata.get("voices", {}):
+            return alias_target
         if name_or_alias in self._metadata.get("voices", {}):
             return name_or_alias
         return self._get_voice_by_alias(name_or_alias)

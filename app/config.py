@@ -46,6 +46,8 @@ class Config:
     
     # Voice library settings
     VOICE_LIBRARY_DIR = os.getenv('VOICE_LIBRARY_DIR', './voices')
+    # JSON alias file a deployment supplies (app/core/voice_aliases.py); unset: no aliases
+    VOICE_ALIASES_FILE = os.getenv('VOICE_ALIASES_FILE', '')
 
     # Long text processing settings
     LONG_TEXT_DATA_DIR = os.getenv('LONG_TEXT_DATA_DIR', './data/long_text_jobs')
