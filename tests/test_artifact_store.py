@@ -72,7 +72,7 @@ TARGET_ITEMS = {
 # Dockerfile.blackwell) and every Dockerfile that installs the pinned chatterbox
 # source archive.
 MODEL_DOCKERFILE_KEYS = ("docker/Dockerfile.blackwell", "docker/Dockerfile.cpu")
-ARCHIVE_DOCKERFILES = 6
+ARCHIVE_DOCKERFILES = 2
 
 
 def _manifest() -> dict:
@@ -145,7 +145,7 @@ def test_the_model_revision_written_into_the_build_files_matches_the_manifest():
 
 def test_the_chatterbox_archive_is_pinned_alike_in_the_manifest_and_every_chatterbox_build_file():
     """chatterbox-src is pinned by hand: its commit and sha256 also stand in
-    docker/chatterbox-upstream.txt, the `test -f` of all six Dockerfiles and
+    docker/chatterbox-upstream.txt, the `test -f` of both Dockerfiles and
     scripts/patch_chatterbox_metadata.py. A commit moved in one place only
     would otherwise fail late, in the image build."""
 

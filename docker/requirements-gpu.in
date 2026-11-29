@@ -1,6 +1,5 @@
-# Intent of the CUDA images (Dockerfile.blackwell, Dockerfile.gpu,
-# Dockerfile.uv.gpu, Dockerfile): the torch family from the PyTorch CUDA 12.8
-# index (sm_120 for Blackwell), everything else from PyPI. chatterbox-tts
+# Intent of the CUDA image (Dockerfile.blackwell): the torch family from the
+# PyTorch CUDA 12.8 index (sm_120 for Blackwell), everything else from PyPI. chatterbox-tts
 # itself is not here, see requirements-cpu.in.
 torch==2.7.0+cu128
 torchvision==0.22.0+cu128

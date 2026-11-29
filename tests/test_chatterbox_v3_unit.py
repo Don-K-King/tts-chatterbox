@@ -26,10 +26,6 @@ UPSTREAM_ARCHIVE_URL = f"file:///store/chatterbox-src/chatterbox-{UPSTREAM_COMMI
 # Dockerfile -> the lock it installs (CPU torch or CUDA 12.8 torch).
 DOCKERFILE_LOCKS = {
     "Dockerfile.cpu": "cpu",
-    "Dockerfile.uv": "cpu",
-    "Dockerfile": "gpu",
-    "Dockerfile.gpu": "gpu",
-    "Dockerfile.uv.gpu": "gpu",
     "Dockerfile.blackwell": "gpu",
 }
 MODEL_REVISION = "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18"
@@ -678,7 +674,7 @@ def test_pkuseg_bake_rejects_unsafe_zip_members(monkeypatch, tmp_path, kind):
 
 
 def test_every_dockerfile_bakes_pkuseg_before_runtime():
-    assert len(DOCKERFILES) == 6
+    assert len(DOCKERFILES) == 2
 
     for dockerfile in DOCKERFILES:
         content = dockerfile.read_text(encoding="utf-8")

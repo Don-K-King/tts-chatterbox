@@ -4,32 +4,6 @@ This directory contains Docker configurations for the Chatterbox TTS API with **
 
 ## Quick Start
 
-### Local Client Multilingual V3 cutover
-
-The V3 service has a dedicated Compose contract and guarded manager. Create a
-validation directory directly below `/tmp`, add its marker, then run the four
-commands in order:
-
-```bash
-RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
-STATE_DIR="/tmp/client-chatterbox-v3-validation-${RUN_ID}"
-mkdir -m 700 "${STATE_DIR}"
-touch "${STATE_DIR}/.client-chatterbox-v3-validation"
-chmod 600 "${STATE_DIR}/.client-chatterbox-v3-validation"
-
-python3 scripts/local_v3_service.py --state-dir "${STATE_DIR}" preflight
-# Build and tag the image exactly as reported by preflight before deploy.
-python3 scripts/local_v3_service.py --state-dir "${STATE_DIR}" deploy
-python3 scripts/local_v3_service.py --state-dir "${STATE_DIR}" status
-python3 scripts/local_v3_service.py --state-dir "${STATE_DIR}" rollback
-```
-
-Add `--dry-run` before the subcommand to print the full sequence without POST
-requests or Docker mutations. The manager stops but does not delete the old or
-V3 container, does not delete images or volumes, preserves its verified voice
-backup, and restores only protected built-in WAV files during rollback. The
-runtime environment is private (`0600`) and must not be copied into reports.
-
 ### API Only (Recommended for most users)
 
 ```bash

@@ -45,12 +45,8 @@ def check_api_health():
 # The Dockerfiles the scan must find. Spelled out: a scan that silently finds
 # nothing would pass every case below.
 EXPECTED = {
-    "docker/Dockerfile",
     "docker/Dockerfile.blackwell",
     "docker/Dockerfile.cpu",
-    "docker/Dockerfile.gpu",
-    "docker/Dockerfile.uv",
-    "docker/Dockerfile.uv.gpu",
     "frontend/Dockerfile",
 }
 DIGEST_REF = re.compile(r"^[a-z0-9][a-z0-9./_-]*(:[0-9]+)?(/[a-z0-9._/-]+)?:[\w][\w.-]*@sha256:[0-9a-f]{64}$")
