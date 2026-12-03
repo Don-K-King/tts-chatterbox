@@ -21,6 +21,7 @@ services:
       # Text Processing
       - MAX_CHUNK_LENGTH=${MAX_CHUNK_LENGTH:-280}
       - MAX_TOTAL_LENGTH=${MAX_TOTAL_LENGTH:-3000}
+      - RUNAWAY_SPEECH_RETRIES=${RUNAWAY_SPEECH_RETRIES:-2}
 
       # Voice and Model Settings
       - VOICE_SAMPLE_PATH=/app/voice-sample.mp3

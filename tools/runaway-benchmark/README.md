@@ -37,7 +37,9 @@ python3 $T compare before.jsonl after.jsonl
 `speech_seconds` (the part that is not silent), `wall_seconds`, `runaway`, `regenerations`, `error`.
 
 `regenerations` is the answer header `X-Speech-Regenerations`: how often the service threw an attempt
-away and generated again. `null` means the service does not tell.
+away and generated again. `null` means the service does not tell. The guard behind it
+(`app/core/runaway_guard.py`) doubts a clip by this same rule, so after a change of the guard read
+`speech_lost` too: it is the figure the guard does not know.
 
 ## Runaway rule
 
@@ -59,7 +61,8 @@ lie at the limit (10 of 344 Hebrew ones within 15 % of it). 53 of the 61 Hebrew 
 took 20 s or more and are beyond doubt. `summary` shows how much room the rule has: `normal_max` is the longest normal clip and
 `runaway_min` the shortest runaway, both as a share of their own limit.
 
-The rule holds for texts of one chunk (280 characters); the corpus has no longer ones. A new language
+The rule holds for texts of one chunk (280 characters) without digits or spelled words (`USB`); the
+corpus has no others. A digit takes about 0.5 s, so a text full of numbers would be called a runaway. A new language
 needs at least ten texts in `corpus.json` and its rate in `SECONDS_PER_CHARACTER`.
 
 ## Lost speech

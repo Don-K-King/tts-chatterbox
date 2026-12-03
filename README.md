@@ -75,7 +75,24 @@ store: it installs the same hash locks from the package indexes, deselects the t
 (they read the store itself) and skips the store verify. Tool versions: `.github/ci-tools.txt`
 (ruff, uv, with hashes) and the job `env` (gitleaks with its sha256).
 
-How often a running service speaks on after the end of a text is measured with
+### Runaway speech
+
+The speech model sometimes misses the end of a text. It then drops words or invents syllables and
+goes on, mostly silent, until its limit of 1000 speech tokens (40 s of audio). The same text is
+usually fine in another attempt. `app/core/runaway_guard.py` guards every generation - plain,
+streamed, long text and warm-up:
+
+| Step | Behaviour |
+|---|---|
+| Budget | Each attempt may take 4 s plus 1.3 times the normal duration of its text (letters at the pace of the language; digits, spelled words like `USB` and kanji at their own). The slowest normal clip of the measurement took 73 % of that |
+| New attempt | An attempt that reaches its budget without an end is thrown away and generated again, at most `RUNAWAY_SPEECH_RETRIES` times (default 2). So is one that ended by itself but is longer than 2.5 s plus 1.3 times the normal duration |
+| Last attempt | May run to the model's full limit, so speech that really is this slow is never cut off |
+| No attempt ended by itself | The shortest one is returned, never an error. It is not kept in the conversation cache: asking again is a new attempt |
+| Seen from outside | The answer header `X-Speech-Regenerations` (complete answers, not streams; `0` = no new attempt) and one warning in the log per intervention, without the text. `/metrics` counts one synthesis with the seconds of all its attempts |
+| Cost | A normal clip costs nothing. At the measured 50 tokens per second, the worst case with two new attempts is about 25 s for a short sentence, 55 s for 280 Hebrew characters and 60 s for any chunk, against 20 s without the guard: set client timeouts accordingly |
+| Off | `RUNAWAY_SPEECH_RETRIES=0` |
+
+How often a running service runs away is measured with
 [`tools/runaway-benchmark/`](tools/runaway-benchmark/README.md), before and after a change.
 
 ### Licence
@@ -687,6 +704,7 @@ Key environment variables (see the example files for full list):
 | `EXAGGERATION`           | `0.5`                | Emotion intensity (0.25-2.0)   |
 | `CFG_WEIGHT`             | `0.5`                | Pace control (0.0-1.0)         |
 | `TEMPERATURE`            | `0.8`                | Sampling randomness (0.05-5.0) |
+| `RUNAWAY_SPEECH_RETRIES` | `2`                  | How often speech that runs on after its text is generated again; `0` switches the guard off (see "Runaway speech") |
 | `VOICE_SAMPLE_PATH`      | `./voice-sample.mp3` | Voice sample for cloning       |
 | `DEVICE`                 | `auto`               | Device (auto/cuda/mps/cpu)     |
 | `TTS_DEBUG_HTTP`         | `false`              | Log detailed downstream TTS error diagnostics (redacted request/response, optional voice snapshot on errors) |

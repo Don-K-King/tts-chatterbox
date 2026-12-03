@@ -36,6 +36,7 @@ from app.core import (
 )
 from app.core.tts_model import get_model, is_multilingual, supports_language
 from app.core.inference_scheduler import run_model_generate
+from app.core.runaway_guard import SpeechReport
 from app.core.text_processing import split_text_for_streaming, get_streaming_settings
 from app.core.tts_cache import (
     get_or_load_voice_prompt,
@@ -397,6 +398,15 @@ def _build_tts_diagnostics_payload(
     }
 
 
+def _speech_headers(speech_report: SpeechReport) -> Dict[str, str]:
+    """Headers of a complete (not streamed) audio answer."""
+    return {
+        "Content-Disposition": "attachment; filename=speech.wav",
+        # How often the runaway guard spoke a chunk again; 0 also for cached audio.
+        "X-Speech-Regenerations": str(speech_report.regenerations),
+    }
+
+
 async def generate_speech_internal(
     text: str,
     voice_sample_path: str,
@@ -410,8 +420,14 @@ async def generate_speech_internal(
     stream_format: Optional[str] = None,
     speed: Optional[float] = None,
     request_context: Optional[Dict[str, Any]] = None,
+    speech_report: Optional[SpeechReport] = None,
 ) -> io.BytesIO:
-    """Internal function to generate speech with given parameters"""
+    """Internal function to generate speech with given parameters
+
+    speech_report collects what the runaway guard did for this request.
+    """
+    if speech_report is None:
+        speech_report = SpeechReport()
     global REQUEST_COUNTER
     REQUEST_COUNTER += 1
     
@@ -531,6 +547,7 @@ async def generate_speech_internal(
 
                     audio_tensor = await run_model_generate(
                         model,
+                        report=speech_report,
                         **generate_kwargs,
                     )
 
@@ -572,7 +589,9 @@ async def generate_speech_internal(
             ta.save(buffer, final_audio_cpu, model.sr, format="wav")
             buffer.seek(0)
             audio_bytes = buffer.getvalue()
-            store_audio(conversation_id, slot, text, language_id, audio_bytes)
+            # A runaway nobody could resolve is not cached: asking again is a new attempt.
+            if not speech_report.unresolved:
+                store_audio(conversation_id, slot, text, language_id, audio_bytes)
 
             # Mark as completed
             update_tts_status(request_id, TTSStatus.COMPLETED, "Audio generation completed")
@@ -1210,6 +1229,7 @@ async def text_to_speech(request: Request, tts_request: TTSRequest = Depends(par
         )
     else:
         # Standard audio generation
+        speech_report = SpeechReport()
         buffer = await generate_speech_internal(
             text=tts_request.input,
             voice_sample_path=voice_sample_path,
@@ -1223,13 +1243,14 @@ async def text_to_speech(request: Request, tts_request: TTSRequest = Depends(par
             stream_format=tts_request.stream_format,
             speed=tts_request.speed,
             request_context=request_context,
+            speech_report=speech_report,
         )
         
         # Create response
         response = StreamingResponse(
             io.BytesIO(buffer.getvalue()),
             media_type="audio/wav",
-            headers={"Content-Disposition": "attachment; filename=speech.wav"}
+            headers=_speech_headers(speech_report)
         )
         
         return response
@@ -1448,6 +1469,7 @@ async def text_to_speech_with_upload(
             )
         else:
             # Generate speech using internal function
+            speech_report = SpeechReport()
             buffer = await generate_speech_internal(
                 text=input,
                 voice_sample_path=voice_sample_path,
@@ -1461,13 +1483,14 @@ async def text_to_speech_with_upload(
                 stream_format=stream_format,
                 speed=speed,
                 request_context=request_context,
+                speech_report=speech_report,
             )
             
             # Create response
             response = StreamingResponse(
                 io.BytesIO(buffer.getvalue()),
                 media_type="audio/wav",
-                headers={"Content-Disposition": "attachment; filename=speech.wav"}
+                headers=_speech_headers(speech_report)
             )
             
             return response

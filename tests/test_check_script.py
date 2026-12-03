@@ -142,12 +142,12 @@ def test_the_store_tests_are_deselected_only_in_index_mode():
     assert '"${SELECT[@]}" tests' in code
 
 
-def test_the_store_marker_is_registered_and_marks_the_two_store_readers():
+def test_the_store_marker_is_registered_and_marks_the_store_readers():
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'^  "store: ', pyproject, re.MULTILINE)
     mark = re.compile(r"(?m)^@pytest\.mark\.store$|marks=pytest\.mark\.store\b")
     marked = sorted(p.name for p in (ROOT / "tests").glob("test_*.py") if mark.search(p.read_text(encoding="utf-8")))
-    assert marked == ["test_frontend_npm_store.py", "test_python_locks.py"]
+    assert marked == ["test_frontend_npm_store.py", "test_python_locks.py", "test_runaway_guard.py"]
 
 
 def test_the_verify_is_skipped_only_in_index_mode():

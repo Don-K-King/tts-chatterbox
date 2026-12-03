@@ -35,6 +35,9 @@ class Config:
     # Text processing
     MAX_CHUNK_LENGTH = int(os.getenv('MAX_CHUNK_LENGTH', 280))
     MAX_TOTAL_LENGTH = int(os.getenv('MAX_TOTAL_LENGTH', 3000))
+
+    # How often speech that runs on after its text is generated again (app/core/runaway_guard.py); 0: off
+    RUNAWAY_SPEECH_RETRIES = int(os.getenv('RUNAWAY_SPEECH_RETRIES', 2))
     
     # Voice and model settings
     VOICE_SAMPLE_PATH = os.getenv('VOICE_SAMPLE_PATH', './voice-sample.mp3')
@@ -90,6 +93,8 @@ class Config:
             raise ValueError(f"MAX_CHUNK_LENGTH must be positive, got {cls.MAX_CHUNK_LENGTH}")
         if cls.MAX_TOTAL_LENGTH <= 0:
             raise ValueError(f"MAX_TOTAL_LENGTH must be positive, got {cls.MAX_TOTAL_LENGTH}")
+        if cls.RUNAWAY_SPEECH_RETRIES < 0:
+            raise ValueError(f"RUNAWAY_SPEECH_RETRIES must be zero or positive, got {cls.RUNAWAY_SPEECH_RETRIES}")
         if cls.MEMORY_CLEANUP_INTERVAL <= 0:
             raise ValueError(f"MEMORY_CLEANUP_INTERVAL must be positive, got {cls.MEMORY_CLEANUP_INTERVAL}")
         if cls.CUDA_CACHE_CLEAR_INTERVAL is not None and cls.CUDA_CACHE_CLEAR_INTERVAL < 0:

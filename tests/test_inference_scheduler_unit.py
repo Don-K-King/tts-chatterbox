@@ -523,11 +523,15 @@ def test_status_exposes_queue_stats_additively(monkeypatch):
 
 
 def test_all_application_model_generate_calls_are_owned_by_scheduler_module():
+    """The runaway guard makes the call for the scheduler; nothing else creates a guard."""
+    guard_path = SCHEDULER_PATH.with_name("runaway_guard.py")
     violations = []
     for path in sorted((ROOT / "app").rglob("*.py")):
-        if path == SCHEDULER_PATH:
+        if path in (SCHEDULER_PATH, guard_path):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        source = path.read_text(encoding="utf-8")
+        assert "RunawayGuard" not in source, path
+        tree = ast.parse(source, filename=str(path))
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.Call)

@@ -11,14 +11,21 @@ import asyncio
 import logging
 import time
 from collections import deque
-from typing import Any, Awaitable, Deque, Dict, Optional, Protocol, Tuple
+from typing import TYPE_CHECKING, Any, Awaitable, Deque, Dict, Optional, Protocol, Tuple
 
+if TYPE_CHECKING:
+    from app.core.runaway_guard import SpeechReport
 
 logger = logging.getLogger(__name__)
 
 
 class InferenceObserver(Protocol):
-    """Sees every real ``model.generate`` call; must not raise and must not block."""
+    """Sees every real ``model.generate`` call; must not raise and must not block.
+
+    The runaway guard repeats the inference inside one such call, so a regenerated
+    sentence is one start and one finish, with the seconds of all its attempts and
+    the one output that is kept.
+    """
 
     def inference_started(self) -> Any:
         """Called on the event loop once the slot is granted; returns a token."""
@@ -29,6 +36,16 @@ class InferenceObserver(Protocol):
         """Called with the start token, the output (None on failure or
         cancellation) and the wall seconds from submitting the call to its
         executor thread until that thread was done."""
+
+
+class GenerateGuard(Protocol):
+    """Carries out one ``model.generate`` call (app.core.runaway_guard)."""
+
+    def generate(self, model: Any, generate_kwargs: Dict[str, Any]) -> Any:
+        """Called in the executor thread while the slot is held."""
+
+    def stop(self) -> None:
+        """Called on the event loop when the caller was cancelled; must not block."""
 
 
 class _Waiter:
@@ -131,14 +148,21 @@ class InferenceScheduler:
                     pass
 
     @staticmethod
-    def _generate(model: Any, generate_kwargs: Dict[str, Any]) -> Any:
+    def _generate(
+        model: Any, generate_kwargs: Dict[str, Any], guard: Optional[GenerateGuard]
+    ) -> Any:
+        def generate() -> Any:
+            if guard is None:
+                return model.generate(**generate_kwargs)
+            return guard.generate(model, generate_kwargs)
+
         try:
             import torch
         except ImportError:  # Allows dependency-free scheduler unit tests.
-            return model.generate(**generate_kwargs)
+            return generate()
 
         with torch.no_grad():
-            return model.generate(**generate_kwargs)
+            return generate()
 
     @staticmethod
     async def _finish_cancelled_inference(
@@ -160,7 +184,12 @@ class InferenceScheduler:
         except BaseException:
             pass
 
-    async def run_generate(self, model: Any, **generate_kwargs: Any) -> Any:
+    async def run_generate(
+        self,
+        model: Any,
+        guard: Optional[GenerateGuard] = None,
+        **generate_kwargs: Any,
+    ) -> Any:
         """Run ``model.generate`` after acquiring the process-global GPU slot."""
         loop = asyncio.get_running_loop()
         waiter = _Waiter(loop.create_future())
@@ -185,11 +214,14 @@ class InferenceScheduler:
                 self._generate,
                 model,
                 generate_kwargs,
+                guard,
             )
             try:
                 result = await asyncio.shield(executor_future)
             except asyncio.CancelledError:
                 cancelled = True
+                if guard is not None:
+                    guard.stop()
                 await self._finish_cancelled_inference(executor_future)
                 result = None
         finally:
@@ -205,9 +237,20 @@ class InferenceScheduler:
 _INFERENCE_SCHEDULER = InferenceScheduler(capacity=1)
 
 
-async def run_model_generate(model: Any, **generate_kwargs: Any) -> Any:
-    """Run a Chatterbox generation through the shared FIFO scheduler."""
-    return await _INFERENCE_SCHEDULER.run_generate(model, **generate_kwargs)
+async def run_model_generate(
+    model: Any, report: Optional[SpeechReport] = None, **generate_kwargs: Any
+) -> Any:
+    """Run a guarded Chatterbox generation through the shared FIFO scheduler.
+
+    The one way to the model for every endpoint and the warm-up. ``report``
+    collects what the runaway guard did.
+    """
+    # Imported here: app.config and the app.core package need torch, this module does not.
+    from app.config import Config
+    from app.core.runaway_guard import RunawayGuard
+
+    guard = RunawayGuard(Config.RUNAWAY_SPEECH_RETRIES, report)
+    return await _INFERENCE_SCHEDULER.run_generate(model, guard, **generate_kwargs)
 
 
 def get_inference_queue_stats() -> Dict[str, int]:
