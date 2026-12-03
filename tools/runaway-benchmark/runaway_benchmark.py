@@ -16,6 +16,7 @@ Standard library only. README.md beside this file explains the runaway rule.
 from __future__ import annotations
 
 import argparse
+import array
 import io
 import json
 import math
@@ -45,8 +46,13 @@ MAX_CONSECUTIVE_ERRORS = 3
 SECONDS_PER_CHARACTER = {"ar": 0.07, "de": 0.07, "he": 0.105, "ja": 0.135, "ko": 0.12, "ms": 0.08, "no": 0.065}
 # Normal clips stay within 1.2 times the rate, plus 0.6 to 1.4 s of start and end
 # silence; the offset leaves one more second for a pause inside a short answer.
-LIMIT_FACTOR = 1.5
+LIMIT_FACTOR = 1.3
 LIMIT_OFFSET_SECONDS = 2.5
+# Share of the expected speaking time below which words are missing for certain.
+LOST_FACTOR = 0.5
+# A window of a clip is sound above this level (-40 dB of full scale).
+SOUND_WINDOW_SECONDS = 0.1
+SOUND_LEVEL = 0.01
 
 
 def spoken_characters(text: str) -> int:
@@ -54,9 +60,13 @@ def spoken_characters(text: str) -> int:
     return sum(unicodedata.category(char)[0] in "LN" for char in text)
 
 
+def expected_seconds(language: str, text: str) -> float:
+    return SECONDS_PER_CHARACTER[language] * spoken_characters(text)
+
+
 def runaway_limit(language: str, text: str) -> float:
     """Seconds above which a clip of this text is a runaway."""
-    return LIMIT_OFFSET_SECONDS + LIMIT_FACTOR * SECONDS_PER_CHARACTER[language] * spoken_characters(text)
+    return LIMIT_OFFSET_SECONDS + LIMIT_FACTOR * expected_seconds(language, text)
 
 
 def is_runaway(language: str, text: str, audio_seconds: float) -> bool:
@@ -68,6 +78,15 @@ def is_runaway(language: str, text: str, audio_seconds: float) -> bool:
     return audio_seconds > runaway_limit(language, text)
 
 
+def is_speech_lost(language: str, text: str, speech_seconds: float) -> bool:
+    """Too little sound for the text, whatever the clip length.
+
+    Many runaways are a few words and then silence. A service that only cut the
+    silence off would pass is_runaway() with most of the text still missing.
+    """
+    return speech_seconds < LOST_FACTOR * expected_seconds(language, text)
+
+
 def load_corpus(path: Path = CORPUS) -> dict[str, list[dict[str, str]]]:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -75,6 +94,21 @@ def load_corpus(path: Path = CORPUS) -> dict[str, list[dict[str, str]]]:
 def audio_seconds(wav: bytes) -> float:
     with wave.open(io.BytesIO(wav)) as clip:
         return clip.getnframes() / clip.getframerate()
+
+
+def sound_seconds(wav: bytes) -> float:
+    """How long the clip is not silent, in whole windows."""
+    with wave.open(io.BytesIO(wav)) as clip:
+        if (clip.getnchannels(), clip.getsampwidth()) != (1, 2):
+            raise ValueError("expected a mono 16-bit WAV")
+        samples = array.array("h", clip.readframes(clip.getnframes()))
+        size = round(clip.getframerate() * SOUND_WINDOW_SECONDS)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    threshold = (SOUND_LEVEL * 32768) ** 2
+    windows = (samples[start : start + size] for start in range(0, len(samples), size))
+    loud = sum(sum(sample * sample for sample in window) > threshold * len(window) for window in windows)
+    return loud * SOUND_WINDOW_SECONDS
 
 
 def read_records(path: Path) -> list[dict[str, Any]]:
@@ -219,6 +253,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 "request": payload["conversation_id"],
                 "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "audio_seconds": seconds if seconds is None else round(seconds, 3),
+                "speech_seconds": None if wav is None else round(sound_seconds(wav), 1),
                 "wall_seconds": round(wall, 3),
                 "runaway": None if seconds is None else is_runaway(language, entry["text"], seconds),
                 **answer,
@@ -274,6 +309,7 @@ def figures(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "clips": len(clips),
         "errors": len(records) - len(clips),
         "runaways": sum(flags),
+        "speech_lost": sum(is_speech_lost(r["language"], r["text"], r["speech_seconds"]) for r in clips),
         "audio_p5": percentile(seconds, 5) if clips else None,
         "audio_median": percentile(seconds, 50) if clips else None,
         "audio_p95": percentile(seconds, 95) if clips else None,
@@ -303,7 +339,7 @@ def cell(value: Any) -> str:
 
 
 COLUMNS = (
-    "clips", "errors", "runaways", "audio_p5", "audio_median", "audio_p95", "wall_median", "wall_p95",
+    "clips", "errors", "runaways", "speech_lost", "audio_p5", "audio_median", "audio_p95", "wall_median", "wall_p95",
     "wall_max", "normal_max", "runaway_min", "regenerated", "regenerations",
 )  # fmt: skip
 

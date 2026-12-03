@@ -4,7 +4,8 @@ Measures how often a running service speaks on after the end of a text, and prov
 comparing a measurement before it with one after it. Python standard library only.
 
 The autoregressive speech model sometimes misses the end of a sentence and generates on: syllables
-nobody wrote, or seconds of silence, at most up to its token limit (1000 tokens, 40 s of audio).
+nobody wrote, or long silence, at most up to its token limit (1000 tokens, 40 s of audio). The text
+itself is often not finished: a few words, then silence to the end of the clip.
 
 ## Use
 
@@ -33,7 +34,7 @@ python3 $T compare before.jsonl after.jsonl
 
 `label`, `service` (what `/health` and `/v1/config` say), `parameters`, `voice`, `voice_known`,
 `language`, `text_id`, `text`, `run`, `request` (the conversation id), `time`, `audio_seconds`,
-`wall_seconds`, `runaway`, `regenerations`, `error`.
+`speech_seconds` (the part that is not silent), `wall_seconds`, `runaway`, `regenerations`, `error`.
 
 `regenerations` is the answer header `X-Speech-Regenerations`: how often the service threw an attempt
 away and generated again. `null` means the service does not tell.
@@ -43,26 +44,34 @@ away and generated again. `null` means the service does not tell.
 One function, `is_runaway()`. `summary` and `compare` apply it to the raw seconds again, so two files
 are always judged by the same rule even when it changed between them.
 
-    limit = 2.5 s + 1.5 x seconds per character of the language x letters and digits of the text
+    limit = 2.5 s + 1.3 x seconds per character of the language x letters and digits of the text
 
 | Decision | Reason |
 |---|---|
 | Not the 40 s cap | 321 clips of a pilot: 22 runaways, of which 10 ended before 39 s (at 30.3, 20.3 and 4.0 s) |
 | Characters, not words | Japanese has no word spaces. Punctuation, spaces and combining vowel signs do not count |
 | A rate per language | 0.065 s (Norwegian) to 0.135 s (Japanese) per character, the median of all pairwise slopes |
-| Factor 1.5 | Long normal clips stay within 1.2 times the rate. A Hebrew text near the 280-character chunk limit normally takes 20 s, its limit is 31 s, its runaways take 39 s and more |
+| Factor 1.3 | Long normal clips stay within 1.2 times the rate. A Hebrew text near the 280-character chunk limit normally takes 16 to 20 s, its limit is 27 to 28 s, its runaways take 30 s and more. At 1.5 the 30 s ones pass |
 | Offset 2.5 s | Start and end silence take 0.6 to 1.4 s, a short answer may pause for one more second |
 
-The weak spot is a one-word answer followed by one stray syllable: such clips of 3 to 4 s lie at the
-limit. `summary` shows how much room the rule has: `normal_max` is the longest normal clip and
+The weak spot is an answer of one to three words followed by a stray syllable: such clips of 3 to 4 s
+lie at the limit (10 of 344 Hebrew ones within 15 % of it). 53 of the 61 Hebrew runaways among them
+took 20 s or more and are beyond doubt. `summary` shows how much room the rule has: `normal_max` is the longest normal clip and
 `runaway_min` the shortest runaway, both as a share of their own limit.
 
 The rule holds for texts of one chunk (280 characters); the corpus has no longer ones. A new language
 needs at least ten texts in `corpus.json` and its rate in `SECONDS_PER_CHARACTER`.
 
+## Lost speech
+
+`speech_lost` counts clips that sound for less than half the expected time (`is_speech_lost()`, rate
+times characters). It is independent of the clip length, so a change that only cuts the silence off a
+runaway, and leaves the words missing, still shows. Normal clips sound for at least 0.57 of that time.
+It is a lower bound: a clip that lost a third of its text passes.
+
 ## Reading a comparison
 
 `Fisher p` is the two-sided exact test on the two runaway counts. It treats clips as independent; clips
 of one text are related, so read a p close to 0.05 as "measure more". `audio_p5` and `audio_median` must
-not drop: a fix that cuts speech off would show there. `regenerated` counts clips with at least one
+not drop and `speech_lost` must fall with the runaways: a fix that cuts speech off would show there. `regenerated` counts clips with at least one
 regeneration, `regenerations` all of them.

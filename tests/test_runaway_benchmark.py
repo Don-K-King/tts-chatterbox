@@ -47,6 +47,7 @@ def check_api_health():
         ("he-04", 0.84, False),
         ("he-24", 5.16, False),
         ("he-long-2", 39.64, True),
+        ("he-long-2", 30.28, True),
         ("he-long-2", 20.0, False),
         ("de-long-2", 17.1, False),
         ("de-long-2", 30.3, True),
@@ -58,6 +59,25 @@ def check_api_health():
 )
 def test_the_rule_on_measured_clips(text_id, seconds, runaway):
     assert bench.is_runaway(*TEXTS[text_id], seconds) is runaway
+
+
+@pytest.mark.parametrize(
+    ("text_id", "speech", "lost"),
+    [("he-37", 0.3, True), ("he-long-1", 2.0, True), ("he-long-3", 5.6, True), ("ar-09", 0.5, True),
+     ("he-07", 0.3, False), ("he-long-1", 16.7, False), ("de-04", 1.4, False), ("ja-05", 1.7, False)],
+)  # fmt: skip
+def test_lost_speech_on_measured_clips(text_id, speech, lost):
+    assert bench.is_speech_lost(*TEXTS[text_id], speech) is lost
+
+
+def test_a_runaway_without_its_silence_still_counts_as_lost():
+    row = bench.figures([_record("he-long-1", 1, 2.5, speech_seconds=2.0)])
+    assert (row["runaways"], row["speech_lost"]) == (0, 1)
+
+
+def test_sound_seconds_leaves_silence_out():
+    assert bench.sound_seconds(_wav(3.0, sound=1.2)) == pytest.approx(1.2)
+    assert bench.sound_seconds(_wav(3.0)) == 0
 
 
 def test_only_letters_and_digits_count_as_spoken():
@@ -112,7 +132,7 @@ def _record(text_id, run, seconds, **changes):
     language, text = TEXTS[text_id]
     record = {
         "language": language, "text_id": text_id, "text": text, "run": run, "voice": f"{language}_pat",
-        "voice_known": True, "parameters": {"temperature": 0.3}, "audio_seconds": seconds, "wall_seconds": 1.0,
+        "voice_known": True, "parameters": {"temperature": 0.3}, "audio_seconds": seconds, "speech_seconds": seconds, "wall_seconds": 1.0,
         "runaway": False, "regenerations": None, "error": None,
     }  # fmt: skip
     return {**record, **changes}
@@ -148,7 +168,7 @@ def test_compare_prints_rates_and_p(tmp_path, capsys):
     assert bench.main(["compare", *files]) == 0
     old, new = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| he ")]
     assert old.startswith("| he | before | 50.0 % |")
-    assert new.startswith("| he | after | 0.0 % | 0.000436 | 20 | 0 | 0 |")
+    assert new.startswith("| he | after | 0.0 % | 0.000436 | 20 | 0 | 0 | 0 |")
     assert new.endswith("| 20 | 20 |")
 
 
@@ -165,13 +185,13 @@ def test_compare_refuses_two_different_measurements(tmp_path, capsys, change):
 # --- a whole run -------------------------------------------------------------
 
 
-def _wav(seconds):
+def _wav(seconds, sound=0.0):
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as clip:
         clip.setnchannels(1)
         clip.setsampwidth(2)
         clip.setframerate(1000)
-        clip.writeframes(b"\0\0" * round(seconds * 1000))
+        clip.writeframes(b"\x00\x10" * round(sound * 1000) + b"\0\0" * round((seconds - sound) * 1000))
     return buffer.getvalue()
 
 
@@ -267,6 +287,7 @@ def test_a_record_holds_the_clip(service, call, tmp_path):
     _, records = call("--runs", "1", "--audio-dir", str(tmp_path / "audio"))
     first = records[0]
     assert (first["audio_seconds"], first["runaway"], first["regenerations"], first["error"]) == (12.5, True, 2, None)
+    assert first["speech_seconds"] == 0
     assert first["wall_seconds"] >= 0
     assert (first["label"], first["service"]["model_revision"]) == ("build-1", "r1")
     assert bench.audio_seconds((tmp_path / "audio" / "he-a_run01.wav").read_bytes()) == 12.5
