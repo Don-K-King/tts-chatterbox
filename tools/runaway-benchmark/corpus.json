@@ -1,0 +1,464 @@
+{
+  "he": [
+    {
+      "id": "he-01",
+      "text": "כן."
+    },
+    {
+      "id": "he-02",
+      "text": "לא."
+    },
+    {
+      "id": "he-03",
+      "text": "אולי."
+    },
+    {
+      "id": "he-04",
+      "text": "בבית."
+    },
+    {
+      "id": "he-05",
+      "text": "אתמול."
+    },
+    {
+      "id": "he-06",
+      "text": "לבד."
+    },
+    {
+      "id": "he-07",
+      "text": "אף פעם."
+    },
+    {
+      "id": "he-08",
+      "text": "אני לא יודע."
+    },
+    {
+      "id": "he-09",
+      "text": "לא, תודה."
+    },
+    {
+      "id": "he-10",
+      "text": "כן, בטח."
+    },
+    {
+      "id": "he-11",
+      "text": "שלום, מה חדש?"
+    },
+    {
+      "id": "he-12",
+      "text": "איפה קנית פרחים?"
+    },
+    {
+      "id": "he-13",
+      "text": "מתי זה יבש?"
+    },
+    {
+      "id": "he-14",
+      "text": "מי רוצה קפה?"
+    },
+    {
+      "id": "he-15",
+      "text": "אני לא זוכר."
+    },
+    {
+      "id": "he-16",
+      "text": "זה לא נכון."
+    },
+    {
+      "id": "he-17",
+      "text": "אפשר לקבל מים?"
+    },
+    {
+      "id": "he-18",
+      "text": "אתה אוהב לבשל בבית?"
+    },
+    {
+      "id": "he-19",
+      "text": "היא הלכה הביתה לבד."
+    },
+    {
+      "id": "he-20",
+      "text": "הפיצה הייתה טובה."
+    },
+    {
+      "id": "he-21",
+      "text": "כמה זמן לימדת שם?"
+    },
+    {
+      "id": "he-22",
+      "text": "שתלתי שני ורדים ליד החלונות."
+    },
+    {
+      "id": "he-23",
+      "text": "הוא ביקר אצלי רק פעם אחת."
+    },
+    {
+      "id": "he-24",
+      "text": "אני רוצה לנסוע לים עם אחי."
+    },
+    {
+      "id": "he-25",
+      "text": "בסביבות השעה שמונה בערב."
+    },
+    {
+      "id": "he-26",
+      "text": "לא בישלתי שום דבר מיוחד באותו ערב."
+    },
+    {
+      "id": "he-27",
+      "text": "הגינה שלי הייתה יפה כל הקיץ."
+    },
+    {
+      "id": "he-28",
+      "text": "אתה יכול לבשל את המרק שאהבת?"
+    },
+    {
+      "id": "he-29",
+      "text": "הגעתי לתחנת הרכבת בשעה שבע וחצי בבוקר."
+    },
+    {
+      "id": "he-30",
+      "text": "אחרי העבודה נסעתי ישר הביתה לאשתי ולילדים."
+    },
+    {
+      "id": "he-31",
+      "text": "החתול היה תמיד אצל השכנה מהקומה השנייה."
+    },
+    {
+      "id": "he-32",
+      "text": "האם תרצה לאכול משהו לפני שנצא לטיול הארוך?"
+    },
+    {
+      "id": "he-33",
+      "text": "הוא אפה עוגה גדולה וגם לחם, אבל לא טעמתי ממנה."
+    },
+    {
+      "id": "he-34",
+      "text": "אני מכין אותה כבר שלוש שנים מהמתכון של סבתא."
+    },
+    {
+      "id": "he-35",
+      "text": "קניתי לחם טרי וגם קיבלתי עוגיה מהמוכר בחנות."
+    },
+    {
+      "id": "he-36",
+      "text": "קודם הוא שר שיר, ואחר כך הוא יצא לגינה והשקה את הפרחים."
+    },
+    {
+      "id": "he-37",
+      "text": "אתה לא חייב לאכול את כל המרק שלי אם אינך רוצה בכך."
+    },
+    {
+      "id": "he-38",
+      "text": "נשארנו שם עד חצות, ואז חברה שלי הזמינה מונית לכולנו."
+    },
+    {
+      "id": "he-39",
+      "text": "אני חושב שהעוגייה הייתה מתוקה, אבל היה כבר חמים מאוד במטבח."
+    },
+    {
+      "id": "he-40",
+      "text": "הקפה שלי נשאר על השיש, וכשחזרתי אחרי חמש דקות הוא התקרר."
+    },
+    {
+      "id": "he-long-1",
+      "text": "בבוקר קמתי כרגיל בשעה שש, הכנתי קפה ולקחתי את הבת שלי לבית הספר. בדרך חזרה פגשתי את השכן, והוא סיפר לי שהבת שלו התחילה לנגן בפסנתר ומתאמנת בכל ערב. אמרתי לו שלא שמעתי כלום, כי החלון של חדר השינה שלי פונה לצד השני של הבניין, אל הגינה."
+    },
+    {
+      "id": "he-long-2",
+      "text": "ישבנו ארבעה אנשים ליד השולחן, ופתאום כבה האור. בהתחלה חשבנו שזו תקלה בחשמל, אבל אז שמענו צעדים בחדר המדרגות. אחי יצא לבדוק וחזר אחרי חמש דקות בערך. הוא אמר שאין שם אף אחד ושכל הבניין חשוך. אחר כך הדלקנו נרות וחיכינו בשקט עד שהאור חזר."
+    },
+    {
+      "id": "he-long-3",
+      "text": "אני עובד כבר תשע שנים באותו בית מלאכה, ובכל הזמן הזה תמיד נהניתי מאוד מהעבודה. רק מאז האביב אנחנו בונים גם אופניים, בהתחלה דגמים פשוטים ואחר כך גם אופני מרוץ יקרים. הצעתי את זה למנהל, כתבתי הכול במחברת וביקשתי ממנו להזמין כלים חדשים."
+    }
+  ],
+  "de": [
+    {
+      "id": "de-01",
+      "text": "Ja."
+    },
+    {
+      "id": "de-02",
+      "text": "Nein, nie."
+    },
+    {
+      "id": "de-03",
+      "text": "Wo liegt der nächste Laden?"
+    },
+    {
+      "id": "de-04",
+      "text": "Ich kann mich nicht mehr erinnern."
+    },
+    {
+      "id": "de-05",
+      "text": "Wer will sonst noch etwas Kuchen?"
+    },
+    {
+      "id": "de-06",
+      "text": "Der Kaffee war warm, als ich nach Hause kam."
+    },
+    {
+      "id": "de-07",
+      "text": "Haben Sie die Blumen schon gegossen?"
+    },
+    {
+      "id": "de-08",
+      "text": "Er backte einen Kuchen und ein helles Brot."
+    },
+    {
+      "id": "de-09",
+      "text": "Ich habe es nur ein einziges Mal gebacken."
+    },
+    {
+      "id": "de-10",
+      "text": "Gegen acht Uhr bin ich mit dem Zug nach Hause gefahren."
+    },
+    {
+      "id": "de-11",
+      "text": "Möchten Sie noch etwas trinken, bevor wir die lange Reise beginnen?"
+    },
+    {
+      "id": "de-long-1",
+      "text": "Am Morgen bin ich wie immer um sechs Uhr aufgestanden, habe Kaffee gekocht und danach meine Tochter in die Schule gebracht. Auf dem Rückweg habe ich den Nachbarn getroffen, der mir erzählt hat, dass seine Tochter seit dem Sommer Klavier spiele und jeden Abend lange übe."
+    },
+    {
+      "id": "de-long-2",
+      "text": "Wir malten zu viert am Tisch, als plötzlich das Licht ausging. Zuerst dachten wir an eine defekte Sicherung, aber dann hörten wir Schritte im Treppenhaus. Mein Bruder ging nachsehen und kam nach etwa fünf Minuten zurück. Er sagte, es sei niemand da und das Haus sei dunkel."
+    },
+    {
+      "id": "de-long-3",
+      "text": "Ich arbeite seit neun Jahren in derselben Werkstatt, und in dieser ganzen Zeit hat mir die Arbeit immer gefallen. Erst seit dem Frühling bauen wir auch Fahrräder, zuerst nur einfache Modelle, später auch teure Rennräder. Ich habe das dem Chef vorgeschlagen und alles geplant."
+    }
+  ],
+  "ja": [
+    {
+      "id": "ja-01",
+      "text": "はい。"
+    },
+    {
+      "id": "ja-02",
+      "text": "いいえ、違います。"
+    },
+    {
+      "id": "ja-03",
+      "text": "駅前の店はどこにありますか。"
+    },
+    {
+      "id": "ja-04",
+      "text": "よく覚えていません。"
+    },
+    {
+      "id": "ja-05",
+      "text": "その花を見たことがありますか。"
+    },
+    {
+      "id": "ja-06",
+      "text": "パンは焼けていました。"
+    },
+    {
+      "id": "ja-07",
+      "text": "私は一人で家に帰りました。"
+    },
+    {
+      "id": "ja-08",
+      "text": "彼は白い大根を煮ていました。"
+    },
+    {
+      "id": "ja-09",
+      "text": "八時ごろ電車で家に帰りました。"
+    },
+    {
+      "id": "ja-10",
+      "text": "料理の味は気に入りましたか。"
+    },
+    {
+      "id": "ja-11",
+      "text": "出発の前に何か食べたいものはありますか。"
+    }
+  ],
+  "ko": [
+    {
+      "id": "ko-01",
+      "text": "네."
+    },
+    {
+      "id": "ko-02",
+      "text": "아니요, 아닙니다."
+    },
+    {
+      "id": "ko-03",
+      "text": "가까운 가게가 어디 있습니까?"
+    },
+    {
+      "id": "ko-04",
+      "text": "잘 기억나지 않습니다."
+    },
+    {
+      "id": "ko-05",
+      "text": "그 영화를 본 적이 있습니까?"
+    },
+    {
+      "id": "ko-06",
+      "text": "국이 참 따뜻했습니다."
+    },
+    {
+      "id": "ko-07",
+      "text": "저는 혼자 집에 갔습니다."
+    },
+    {
+      "id": "ko-08",
+      "text": "그는 작은 케이크를 굽고 있었습니다."
+    },
+    {
+      "id": "ko-09",
+      "text": "여덟 시쯤 기차를 타고 집에 돌아왔습니다."
+    },
+    {
+      "id": "ko-10",
+      "text": "음식이 입에 맞으셨습니까?"
+    },
+    {
+      "id": "ko-11",
+      "text": "여행을 가기 전에 먹고 싶은 것이 있습니까?"
+    }
+  ],
+  "ms": [
+    {
+      "id": "ms-01",
+      "text": "Ya."
+    },
+    {
+      "id": "ms-02",
+      "text": "Tidak, belum lagi."
+    },
+    {
+      "id": "ms-03",
+      "text": "Di mana kedai terdekat?"
+    },
+    {
+      "id": "ms-04",
+      "text": "Saya tidak ingat lagi."
+    },
+    {
+      "id": "ms-05",
+      "text": "Siapa lagi yang mahu minum kopi?"
+    },
+    {
+      "id": "ms-06",
+      "text": "Makanan itu sedia ketika saya pulang."
+    },
+    {
+      "id": "ms-07",
+      "text": "Saya berjalan pulang seorang diri."
+    },
+    {
+      "id": "ms-08",
+      "text": "Dia membakar kek coklat dan roti."
+    },
+    {
+      "id": "ms-09",
+      "text": "Saya hanya pernah membuat kek sekali sahaja."
+    },
+    {
+      "id": "ms-10",
+      "text": "Kira-kira pukul lapan saya pulang dengan kereta api."
+    },
+    {
+      "id": "ms-11",
+      "text": "Adakah awak mahu makan apa-apa sebelum kita bertolak?"
+    }
+  ],
+  "no": [
+    {
+      "id": "no-01",
+      "text": "Ja."
+    },
+    {
+      "id": "no-02",
+      "text": "Nei, aldri."
+    },
+    {
+      "id": "no-03",
+      "text": "Hvor er nærmeste kafé?"
+    },
+    {
+      "id": "no-04",
+      "text": "Jeg husker det ikke lenger."
+    },
+    {
+      "id": "no-05",
+      "text": "Hvem andre vil ha mer kaffe nå?"
+    },
+    {
+      "id": "no-06",
+      "text": "Maten var varm da jeg kom hjem."
+    },
+    {
+      "id": "no-07",
+      "text": "Jeg gikk hjem alene."
+    },
+    {
+      "id": "no-08",
+      "text": "Han bakte en stor kake og tre grove brød."
+    },
+    {
+      "id": "no-09",
+      "text": "Jeg har bare bakt den en eneste gang."
+    },
+    {
+      "id": "no-10",
+      "text": "Omtrent klokken åtte tok jeg toget hjem."
+    },
+    {
+      "id": "no-11",
+      "text": "Vil du spise noe før vi starter den lange turen?"
+    }
+  ],
+  "ar": [
+    {
+      "id": "ar-01",
+      "text": "نعم."
+    },
+    {
+      "id": "ar-02",
+      "text": "لا، أبدا."
+    },
+    {
+      "id": "ar-03",
+      "text": "أين أقرب سوق هنا؟"
+    },
+    {
+      "id": "ar-04",
+      "text": "لا أتذكر ذلك جيدا."
+    },
+    {
+      "id": "ar-05",
+      "text": "من يريد فنجان قهوة؟"
+    },
+    {
+      "id": "ar-06",
+      "text": "كان الطعام جاهزا عندما وصلت."
+    },
+    {
+      "id": "ar-07",
+      "text": "عدت إلى البيت وحدي."
+    },
+    {
+      "id": "ar-08",
+      "text": "كان يخبز كعكة كبيرة وفطيرة."
+    },
+    {
+      "id": "ar-09",
+      "text": "طبخته مرة واحدة فقط."
+    },
+    {
+      "id": "ar-10",
+      "text": "عدت إلى البيت بالقطار حوالي الساعة الثامنة."
+    },
+    {
+      "id": "ar-11",
+      "text": "هل تريد أن تأكل شيئا قبل أن نبدأ الرحلة؟"
+    }
+  ]
+}

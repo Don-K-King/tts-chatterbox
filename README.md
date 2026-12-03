@@ -75,6 +75,9 @@ store: it installs the same hash locks from the package indexes, deselects the t
 (they read the store itself) and skips the store verify. Tool versions: `.github/ci-tools.txt`
 (ruff, uv, with hashes) and the job `env` (gitleaks with its sha256).
 
+How often a running service speaks on after the end of a text is measured with
+[`tools/runaway-benchmark/`](tools/runaway-benchmark/README.md), before and after a change.
+
 ### Licence
 
 GNU Affero General Public License, version 3 ([`LICENSE`](LICENSE), the upstream's licence).
