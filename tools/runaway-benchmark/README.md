@@ -48,7 +48,7 @@ are always judged by the same rule even when it changed between them.
 
 | Decision | Reason |
 |---|---|
-| Not the 40 s cap | 321 clips of a pilot: 22 runaways, of which 10 ended before 39 s (at 30.3, 20.3 and 4.0 s) |
+| Not the 40 s cap | 27 of 61 runaways in 344 Hebrew clips ended before 39 s: 13 at 30 s, 6 at 20 s, 8 between 3 and 6 s |
 | Characters, not words | Japanese has no word spaces. Punctuation, spaces and combining vowel signs do not count |
 | A rate per language | 0.065 s (Norwegian) to 0.135 s (Japanese) per character, the median of all pairwise slopes |
 | Factor 1.3 | Long normal clips stay within 1.2 times the rate. A Hebrew text near the 280-character chunk limit normally takes 16 to 20 s, its limit is 27 to 28 s, its runaways take 30 s and more. At 1.5 the 30 s ones pass |
