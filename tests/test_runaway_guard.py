@@ -48,7 +48,13 @@ with stubbed_missing_model_dependencies():
 _spec = importlib.util.spec_from_file_location("runaway_benchmark_for_guard", BENCHMARK)
 bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
-TEXTS = {entry["id"]: (language, entry["text"]) for language, entries in bench.load_corpus().items() for entry in entries}
+TEXTS = {
+    entry["id"]: (language, entry["text"])
+    for corpus in (bench.CORPUS, bench.CORPUS.with_name("corpus-languages.json"))
+    for language, entries in bench.load_corpus(corpus).items()
+    for entry in entries
+}
+
 
 STOP = 6562
 FULL_LIMIT = 1000
@@ -202,11 +208,6 @@ LONG_CHUNKS = {
         "ביום 24.11.2026 בשעה 17:45 הגעתי לחנות ברחוב הרצל 112, ובשעה 18:20 דיברתי עם הפקיד. "
         "ביום 25.11.2026 בשעה 08:15 חזרתי הביתה, ובשעה 09:30 התקשרתי לאחי. אחר כך נסענו יחד לעבודה."
     ),
-    "fr": (
-        "Je suis rentré chez moi vers le soir, et la cuisine de l'appartement sentait déjà bon. J'ai "
-        "appelé ma voisine, qui avait passé toute la journée à préparer un grand gâteau. Ensuite nous "
-        "avons mangé ensemble dans le petit jardin jusqu'à l'arrivée de la nuit."
-    ),
 }
 
 
@@ -274,13 +275,17 @@ def test_every_intervention_logs_one_line_without_the_text(caplog):
 
 # --- the bounds -----------------------------------------------------------------
 
-# Longest normal clips of the measurement of 2026-12-03 (620 clips): per language
-# the one closest to its budget and the longest one, for Hebrew also one-word texts.
+# Longest normal clips of the two measurements of 2026-12-03 (1356 clips): per language
+# the one closest to its budget, for Hebrew also one-word texts.
 MEASURED = [
     ("ar-01", 2.32), ("ar-10", 4.12), ("de-02", 1.68), ("de-long-2", 17.6), ("de-long-3", 16.72),
     ("he-09", 3.04), ("he-11", 3.4), ("he-05", 2.8), ("he-15", 3.2), ("he-long-1", 20.36), ("he-long-3", 19.56),
     ("ja-07", 2.72), ("ja-11", 3.16), ("ko-08", 2.88), ("ko-09", 3.04), ("ms-08", 3.8), ("ms-11", 4.72),
     ("no-01", 1.64), ("no-11", 3.32),
+    ("da-long-1", 14.96), ("el-long-2", 11.92), ("en-long-1", 11.72), ("es-long-2", 11.12), ("fi-long-1", 16.36),
+    ("fr-long-2", 12.12), ("hi-long-1", 16.4), ("it-long-1", 15.48), ("nl-long-2", 12.6), ("pl-long-1", 13.28),
+    ("pl-long-2", 13.48), ("pt-long-2", 15.52), ("ru-long-1", 13.72), ("sv-long-2", 16.8), ("tr-long-1", 14.24),
+    ("he-dates-1", 27.16),
 ]  # fmt: skip
 
 
@@ -308,7 +313,9 @@ def test_digits_spelled_letters_and_kanji_get_the_time_they_take(language, text,
 
 
 @pytest.mark.parametrize(
-    ("text_id", "seconds"), [("he-18", 20.32), ("he-09", 20.32), ("he-37", 30.28), ("he-long-2", 30.28), ("he-14", 5.96)]
+    ("text_id", "seconds"),
+    [("he-18", 20.32), ("he-09", 20.32), ("he-37", 30.28), ("he-long-2", 30.28), ("he-14", 5.96),
+     ("fr-long-1", 39.96), ("pl-long-1", 30.0)],
 )
 def test_measured_runaways_that_end_by_themselves_are_over_budget(text_id, seconds):
     language, text = TEXTS[text_id]
@@ -321,7 +328,7 @@ def test_a_one_word_answer_and_an_empty_text_have_a_floor():
 
 
 def test_an_unmeasured_language_is_given_more_time_than_any_measured_one():
-    for language in (None, "", "en", "hi"):
+    for language in (None, "", "sw", "zh"):
         assert all(
             guard.budget_seconds("abc", language) > guard.budget_seconds("abc", measured)
             for measured in guard.SECONDS_PER_LETTER
@@ -330,11 +337,11 @@ def test_an_unmeasured_language_is_given_more_time_than_any_measured_one():
 
 
 def test_guard_and_benchmark_use_the_same_rule():
-    """The corpus has no digits, spelled words or long kanji runs, where the guard allows more."""
     assert guard.SECONDS_PER_LETTER == bench.SECONDS_PER_CHARACTER
-    for language, text in TEXTS.values():
-        if language != "ja":
-            assert guard.longest_normal_seconds(text, language) == pytest.approx(bench.runaway_limit(language, text))
+    mixed = ("de", "Am 24.11.2026 um 17:45 Uhr, BMW, USB."), ("ja", "東京都港区六本木七丁目12番、NHK。"), ("hi", "क़रीब ८ बजे।")
+    for language, text in (*TEXTS.values(), *mixed):
+        assert guard.expected_seconds(text, language) == pytest.approx(bench.expected_seconds(language, text))
+        assert guard.longest_normal_seconds(text, language) == pytest.approx(bench.runaway_limit(language, text))
 
 
 # --- scheduler: observer, cancellation, concurrency ---------------------------------

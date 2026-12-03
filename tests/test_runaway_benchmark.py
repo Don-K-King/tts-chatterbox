@@ -25,7 +25,15 @@ bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
 
 CORPUS = bench.load_corpus()
-TEXTS = {entry["id"]: (language, entry["text"]) for language, entries in CORPUS.items() for entry in entries}
+# The languages with few runaways, and Hebrew with dates: a file of its own, so that
+# measurements of the first corpus stay comparable.
+LANGUAGES = bench.load_corpus(bench.CORPUS.with_name("corpus-languages.json"))
+TEXTS = {
+    entry["id"]: (language, entry["text"])
+    for corpus in (CORPUS, LANGUAGES)
+    for language, entries in corpus.items()
+    for entry in entries
+}
 
 
 @pytest.fixture(autouse=True)
@@ -55,6 +63,12 @@ def check_api_health():
         ("ar-01", 2.3, False),
         ("ja-07", 3.0, False),
         ("ms-09", 5.0, False),
+        ("fr-long-1", 39.96, True),
+        ("fr-long-1", 13.12, False),
+        ("pl-long-1", 30.0, True),
+        ("it-long-1", 15.48, False),
+        ("he-dates-1", 39.96, True),
+        ("he-dates-1", 27.16, False),
     ],
 )
 def test_the_rule_on_measured_clips(text_id, seconds, runaway):
@@ -63,7 +77,8 @@ def test_the_rule_on_measured_clips(text_id, seconds, runaway):
 
 @pytest.mark.parametrize(
     ("text_id", "speech", "lost"),
-    [("he-37", 0.3, True), ("he-long-1", 2.0, True), ("he-long-3", 5.6, True), ("ar-09", 0.5, True),
+    [("fr-long-1", 3.7, True), ("pl-long-1", 4.0, True), ("it-long-1", 10.4, False), ("he-dates-1", 22.0, False),
+     ("he-37", 0.3, True), ("he-long-1", 2.0, True), ("he-long-3", 5.6, True), ("ar-09", 0.5, True),
      ("he-07", 0.3, False), ("he-long-1", 16.7, False), ("de-04", 1.4, False), ("ja-05", 1.7, False)],
 )  # fmt: skip
 def test_lost_speech_on_measured_clips(text_id, speech, lost):
@@ -75,27 +90,36 @@ def test_a_runaway_without_its_silence_still_counts_as_lost():
     assert (row["runaways"], row["speech_lost"]) == (0, 1)
 
 
-def test_sound_seconds_leaves_silence_out():
-    assert bench.sound_seconds(_wav(3.0, sound=1.2)) == pytest.approx(1.2)
-    assert bench.sound_seconds(_wav(3.0)) == 0
+def test_sound_and_the_longest_pause_of_a_clip():
+    windows = bench.sound_windows(_wav(3.0, sound=1.2))
+    assert len(windows) == 30
+    assert bench.sound_seconds(windows) == pytest.approx(1.2)
+    assert bench.longest_pause(windows) == pytest.approx(1.8)
+    assert bench.longest_pause([False, True, False, False, True, False]) == pytest.approx(0.2)
+    assert bench.longest_pause([True, True]) == 0
+    assert bench.sound_seconds(bench.sound_windows(_wav(3.0))) == 0
 
 
-def test_only_letters_and_digits_count_as_spoken():
-    assert bench.spoken_characters("Um 8 Uhr, ja?") == 8
+def test_letters_take_the_rate_of_the_language_and_digits_their_own_time():
+    letter = bench.SECONDS_PER_CHARACTER["de"]
+    assert bench.expected_seconds("de", "Um 8 Uhr, ja?") == pytest.approx(7 * letter + 0.5)
+    assert bench.expected_seconds("de", "USB, usb.") == pytest.approx(3 * 0.35 + 3 * letter)
+    assert bench.expected_seconds("ja", "東京です") == pytest.approx(2 * 0.25 + 2 * 0.135)
     pointed = "שָלוֹם"  # shalom with vowel points
-    assert bench.spoken_characters(pointed) == 4
+    assert bench.expected_seconds("he", pointed) == pytest.approx(4 * bench.SECONDS_PER_CHARACTER["he"])
 
 
 def test_every_text_can_run_away_below_the_token_limit():
-    """A limit at or above 40 s could never flag a clip that hits the model's cap."""
-    assert max(bench.runaway_limit(*text) for text in TEXTS.values()) < 39
+    """A limit at or above 40 s could never flag a clip that hits the model's cap (39.96 s)."""
+    assert max(bench.runaway_limit(*text) for text in TEXTS.values()) < 39.9
 
 
 # --- the corpus --------------------------------------------------------------
 
 
 def test_the_corpus_has_its_languages_and_sizes():
-    assert set(CORPUS) == {"he", "de", "ja", "ko", "ms", "no", "ar"} == set(bench.SECONDS_PER_CHARACTER)
+    assert set(CORPUS) == {"he", "de", "ja", "ko", "ms", "no", "ar"}
+    assert set(CORPUS) | set(LANGUAGES) == set(bench.SECONDS_PER_CHARACTER)
     counted = {lang: [e for e in entries if "-long-" not in e["id"]] for lang, entries in CORPUS.items()}
     assert len(counted["he"]) >= 30
     assert all(len(entries) >= 10 for entries in counted.values())
@@ -104,11 +128,19 @@ def test_the_corpus_has_its_languages_and_sizes():
     assert [len(CORPUS[lang]) - len(counted[lang]) for lang in ("de", "he")] == [3, 3]
 
 
+def test_the_language_corpus_holds_ten_short_and_two_long_texts_per_language():
+    """What a speaking rate is measured with, and the length where the other languages run away too."""
+    assert LANGUAGES.keys() & CORPUS.keys() == {"he"}
+    for language, entries in LANGUAGES.items():
+        long = [entry for entry in entries if "-long-" in entry["id"]]
+        assert (len(entries) - len(long), len(long)) == ((1, 0) if language == "he" else (11, 2))
+
+
 def test_texts_are_unique_and_fit_one_chunk():
-    assert len(TEXTS) == sum(len(entries) for entries in CORPUS.values())
+    assert len(TEXTS) == sum(len(entries) for corpus in (CORPUS, LANGUAGES) for entries in corpus.values())
     assert len(set(TEXTS.values())) == len(TEXTS)
     assert max(len(text) for _, text in TEXTS.values()) <= 280
-    assert all(len(text) >= 220 for text_id, (_, text) in TEXTS.items() if "-long-" in text_id)
+    assert all(len(text) >= 180 for text_id, (_, text) in TEXTS.items() if "-long-" in text_id)
 
 
 # --- the statistics ----------------------------------------------------------
@@ -150,6 +182,12 @@ def test_regenerations_are_unknown_unless_the_service_told():
     assert (bench.figures(told)["regenerated"], bench.figures(told)["regenerations"]) == (2, 3)
 
 
+def test_the_longest_pause_is_unknown_in_a_file_from_before_it_was_measured():
+    old, new = _record("he-18", 1, 2.4), _record("he-18", 2, 2.4, pause_seconds=0.7)
+    assert bench.figures([old])["pause_max"] is None
+    assert bench.figures([old, new])["pause_max"] == 0.7
+
+
 def test_a_failed_request_counts_as_error_and_not_as_clip():
     row = bench.figures([_record("he-18", 1, 2.4), _record("he-18", 2, None, error="HTTP 500")])
     assert (row["clips"], row["errors"], row["audio_median"]) == (1, 1, 2.4)
@@ -163,12 +201,13 @@ def _write(path, records):
 
 def test_compare_prints_rates_and_p(tmp_path, capsys):
     before = [_record("he-18", run, 39.96 if run <= 10 else 2.4) for run in range(1, 21)]
+    before[0]["speech_seconds"] = 0.1
     after = [_record("he-18", run, 2.4, regenerations=1) for run in range(1, 21)]
     files = _write(tmp_path / "b.jsonl", before), _write(tmp_path / "a.jsonl", after)
     assert bench.main(["compare", *files]) == 0
     old, new = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| he ")]
     assert old.startswith("| he | before | 50.0 % |")
-    assert new.startswith("| he | after | 0.0 % | 0.000436 | 20 | 0 | 0 | 0 |")
+    assert new.startswith("| he | after | 0.0 % | 0.000436 | 1 | 20 | 0 | 0 | 0 |")
     assert new.endswith("| 20 | 20 |")
 
 
@@ -287,7 +326,7 @@ def test_a_record_holds_the_clip(service, call, tmp_path):
     _, records = call("--runs", "1", "--audio-dir", str(tmp_path / "audio"))
     first = records[0]
     assert (first["audio_seconds"], first["runaway"], first["regenerations"], first["error"]) == (12.5, True, 2, None)
-    assert first["speech_seconds"] == 0
+    assert (first["speech_seconds"], first["pause_seconds"]) == (0, 12.5)
     assert first["wall_seconds"] >= 0
     assert (first["label"], first["service"]["model_revision"]) == ("build-1", "r1")
     assert bench.audio_seconds((tmp_path / "audio" / "he-a_run01.wav").read_bytes()) == 12.5

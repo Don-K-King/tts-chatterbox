@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import array
 import io
+import itertools
 import json
 import math
 import sys
@@ -42,8 +43,17 @@ REGENERATIONS_HEADER = "X-Speech-Regenerations"
 MAX_CONSECUTIVE_ERRORS = 3
 
 # Measured speaking rate per language: the slope of clip seconds over spoken
-# characters (median of all pairwise slopes, which runaways do not move).
-SECONDS_PER_CHARACTER = {"ar": 0.07, "de": 0.07, "he": 0.105, "ja": 0.135, "ko": 0.12, "ms": 0.08, "no": 0.065}
+# characters (median of all pairwise slopes, which runaways do not move), or the
+# median rate of the long texts where that is higher.
+SECONDS_PER_CHARACTER = {
+    "ar": 0.07, "da": 0.09, "de": 0.07, "el": 0.07, "en": 0.06, "es": 0.065, "fi": 0.085,
+    "fr": 0.065, "he": 0.105, "hi": 0.17, "it": 0.08, "ja": 0.135, "ko": 0.12, "ms": 0.08,
+    "nl": 0.07, "no": 0.065, "pl": 0.075, "pt": 0.085, "ru": 0.085, "sv": 0.085, "tr": 0.085,
+}  # fmt: skip
+# Read as whole words in every language: digits, the letters of a spelled word (USB), kanji.
+SECONDS_PER_DIGIT = 0.5
+SECONDS_PER_SPELLED_LETTER = 0.35
+SECONDS_PER_IDEOGRAPH = 0.25
 # Normal clips stay within 1.2 times the rate, plus 0.6 to 1.4 s of start and end
 # silence; the offset leaves one more second for a pause inside a short answer.
 LIMIT_FACTOR = 1.3
@@ -55,13 +65,20 @@ SOUND_WINDOW_SECONDS = 0.1
 SOUND_LEVEL = 0.01
 
 
-def spoken_characters(text: str) -> int:
-    """Letters and digits; punctuation, spaces and combining vowel signs take no time of their own."""
-    return sum(unicodedata.category(char)[0] in "LN" for char in text)
-
-
 def expected_seconds(language: str, text: str) -> float:
-    return SECONDS_PER_CHARACTER[language] * spoken_characters(text)
+    """Letters and digits count; punctuation, spaces and combining vowel signs take no time of their own."""
+    rate = SECONDS_PER_CHARACTER[language]
+    seconds = 0.0
+    for word in text.split():
+        letters = [char for char in word if unicodedata.category(char)[0] == "L"]
+        spelled = len(letters) > 1 and word.isupper()
+        for char in letters:
+            if "\u4e00" <= char <= "\u9fff":
+                seconds += max(rate, SECONDS_PER_IDEOGRAPH)
+            else:
+                seconds += max(rate, SECONDS_PER_SPELLED_LETTER) if spelled else rate
+        seconds += SECONDS_PER_DIGIT * sum(unicodedata.category(char)[0] == "N" for char in word)
+    return seconds
 
 
 def runaway_limit(language: str, text: str) -> float:
@@ -96,8 +113,8 @@ def audio_seconds(wav: bytes) -> float:
         return clip.getnframes() / clip.getframerate()
 
 
-def sound_seconds(wav: bytes) -> float:
-    """How long the clip is not silent, in whole windows."""
+def sound_windows(wav: bytes) -> list[bool]:
+    """Per window of the clip whether it is not silent."""
     with wave.open(io.BytesIO(wav)) as clip:
         if (clip.getnchannels(), clip.getsampwidth()) != (1, 2):
             raise ValueError("expected a mono 16-bit WAV")
@@ -107,8 +124,16 @@ def sound_seconds(wav: bytes) -> float:
         samples.byteswap()
     threshold = (SOUND_LEVEL * 32768) ** 2
     windows = (samples[start : start + size] for start in range(0, len(samples), size))
-    loud = sum(sum(sample * sample for sample in window) > threshold * len(window) for window in windows)
-    return loud * SOUND_WINDOW_SECONDS
+    return [sum(sample * sample for sample in window) > threshold * len(window) for window in windows]
+
+
+def sound_seconds(windows: Iterable[bool]) -> float:
+    return sum(windows) * SOUND_WINDOW_SECONDS
+
+
+def longest_pause(windows: Iterable[bool]) -> float:
+    """The longest silence of a clip, its start and end included."""
+    return max((len(list(run)) for loud, run in itertools.groupby(windows) if not loud), default=0) * SOUND_WINDOW_SECONDS
 
 
 def read_records(path: Path) -> list[dict[str, Any]]:
@@ -240,6 +265,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
             wav, answer = speak(base, payload, args.timeout)
             wall = time.monotonic() - before
             seconds = audio_seconds(wav) if wav is not None else None
+            windows = sound_windows(wav) if wav is not None else None
             record = {
                 "label": args.label,
                 "service": identity,
@@ -253,7 +279,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 "request": payload["conversation_id"],
                 "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "audio_seconds": seconds if seconds is None else round(seconds, 3),
-                "speech_seconds": None if wav is None else round(sound_seconds(wav), 1),
+                "speech_seconds": None if windows is None else round(sound_seconds(windows), 1),
+                "pause_seconds": None if windows is None else round(longest_pause(windows), 1),
                 "wall_seconds": round(wall, 3),
                 "runaway": None if seconds is None else is_runaway(language, entry["text"], seconds),
                 **answer,
@@ -305,6 +332,8 @@ def figures(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
     flags = [is_runaway(record["language"], record["text"], record["audio_seconds"]) for record in clips]
     shares = [r["audio_seconds"] / runaway_limit(r["language"], r["text"]) for r in clips]
     told = [record["regenerations"] for record in clips if record["regenerations"] is not None]
+    # Files written before the tool measured pauses have none.
+    pauses = [record["pause_seconds"] for record in clips if record.get("pause_seconds") is not None]
     return {
         "clips": len(clips),
         "errors": len(records) - len(clips),
@@ -313,6 +342,7 @@ def figures(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "audio_p5": percentile(seconds, 5) if clips else None,
         "audio_median": percentile(seconds, 50) if clips else None,
         "audio_p95": percentile(seconds, 95) if clips else None,
+        "pause_max": max(pauses, default=None),
         "wall_median": percentile(walls, 50) if clips else None,
         "wall_p95": percentile(walls, 95) if clips else None,
         "wall_max": max(walls, default=None),
@@ -339,8 +369,8 @@ def cell(value: Any) -> str:
 
 
 COLUMNS = (
-    "clips", "errors", "runaways", "speech_lost", "audio_p5", "audio_median", "audio_p95", "wall_median", "wall_p95",
-    "wall_max", "normal_max", "runaway_min", "regenerated", "regenerations",
+    "clips", "errors", "runaways", "speech_lost", "audio_p5", "audio_median", "audio_p95", "pause_max", "wall_median",
+    "wall_p95", "wall_max", "normal_max", "runaway_min", "regenerated", "regenerations",
 )  # fmt: skip
 
 
@@ -358,18 +388,20 @@ def summary_table(records: Iterable[dict[str, Any]]) -> str:
 
 
 def compare_table(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> str:
-    """Per language one line before, one after; p belongs to the two runaway counts."""
+    """Per language one line before, one after; a p belongs to the two counts of its name."""
     groups = by_language(before), by_language(after)
     rows = []
     for name in groups[0]:
         if name not in groups[1]:
             continue
         old, new = groups[0][name], groups[1][name]
-        p = fisher_exact(old["runaways"], old["clips"], new["runaways"], new["clips"])
-        for side, row, p_text in (("before", old, ""), ("after", new, f"{p:.3g}")):
+        tests = [
+            f"{fisher_exact(old[count], old['clips'], new[count], new['clips']):.3g}" for count in ("runaways", "speech_lost")
+        ]
+        for side, row, p_texts in (("before", old, ["", ""]), ("after", new, tests)):
             rate = f"{100 * row['runaways'] / row['clips']:.1f} %" if row["clips"] else None
-            rows.append((name, side, rate, p_text, *(row[column] for column in COLUMNS)))
-    return table(("language", "file", "runaway rate", "Fisher p", *COLUMNS), rows)
+            rows.append((name, side, rate, *p_texts, *(row[column] for column in COLUMNS)))
+    return table(("language", "file", "runaway rate", "p runaways", "p speech_lost", *COLUMNS), rows)
 
 
 def same_measurement(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> None:

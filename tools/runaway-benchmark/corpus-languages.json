@@ -1,0 +1,764 @@
+{
+  "da": [
+    {
+      "id": "da-01",
+      "text": "Ja."
+    },
+    {
+      "id": "da-02",
+      "text": "Nej, aldrig."
+    },
+    {
+      "id": "da-03",
+      "text": "Hvor ligger butikken?"
+    },
+    {
+      "id": "da-04",
+      "text": "Jeg kan ikke huske det længere."
+    },
+    {
+      "id": "da-05",
+      "text": "Hvem vil ellers have mere kage?"
+    },
+    {
+      "id": "da-06",
+      "text": "Suppen var varm, da jeg kom hjem."
+    },
+    {
+      "id": "da-07",
+      "text": "Jeg gik hjem alene."
+    },
+    {
+      "id": "da-08",
+      "text": "Han bagte en kage og et friskt brød."
+    },
+    {
+      "id": "da-09",
+      "text": "Jeg har kun bagt den tre gange i år."
+    },
+    {
+      "id": "da-10",
+      "text": "Omkring klokken otte tog jeg toget hjem."
+    },
+    {
+      "id": "da-11",
+      "text": "Vil du spise noget, før vi begynder den lange tur?"
+    },
+    {
+      "id": "da-long-1",
+      "text": "Om morgenen stod jeg op klokken seks som altid, lavede kaffe og fulgte min datter i skole. På vejen tilbage mødte jeg naboen, som fortalte, at hans datter havde spillet klaver om aftenen og øvet sig flittigt."
+    },
+    {
+      "id": "da-long-2",
+      "text": "Vi sad fire personer ved bordet, da lyset pludselig gik ud. Først troede vi, at det var en sikring, men så hørte vi skridt på trappen. Min bror gik ud for at se efter og kom tilbage efter cirka fem minutter."
+    }
+  ],
+  "el": [
+    {
+      "id": "el-01",
+      "text": "Ναι."
+    },
+    {
+      "id": "el-02",
+      "text": "Όχι, ποτέ."
+    },
+    {
+      "id": "el-03",
+      "text": "Πού είναι ο φούρνος εδώ;"
+    },
+    {
+      "id": "el-04",
+      "text": "Δεν το θυμάμαι πια."
+    },
+    {
+      "id": "el-05",
+      "text": "Ποιος άλλος θέλει ακόμα ένα τσάι;"
+    },
+    {
+      "id": "el-06",
+      "text": "Το φαγητό ήταν ζεστό όταν γύρισα σπίτι."
+    },
+    {
+      "id": "el-07",
+      "text": "Γύρισα στο σπίτι μόνος μου."
+    },
+    {
+      "id": "el-08",
+      "text": "Έψηνε ένα μεγάλο κέικ και ένα φρέσκο ψωμί."
+    },
+    {
+      "id": "el-09",
+      "text": "Το έχω φάει μόνο μία φορά."
+    },
+    {
+      "id": "el-10",
+      "text": "Γύρω στις οκτώ πήρα το τρένο για το σπίτι."
+    },
+    {
+      "id": "el-11",
+      "text": "Θέλετε να πιείτε κάτι πριν ξεκινήσουμε το μεγάλο ταξίδι;"
+    },
+    {
+      "id": "el-long-1",
+      "text": "Το πρωί σηκώθηκα όπως πάντα στις έξι, έφτιαξα καφέ και πήγα την κόρη μου στο σχολείο. Στον δρόμο της επιστροφής συνάντησα τον γείτονα, που μου είπε ότι η κόρη του παίζει πιάνο κάθε βράδυ και προοδεύει γρήγορα."
+    },
+    {
+      "id": "el-long-2",
+      "text": "Καθόμασταν τέσσερα άτομα στο τραπέζι, όταν ξαφνικά έσβησε το φως. Στην αρχή νομίζαμε ότι ήταν η ασφάλεια, αλλά μετά ακούσαμε βήματα στη σκάλα. Ο αδελφός μου πήγε να δει και γύρισε μετά από πέντε λεπτά."
+    }
+  ],
+  "en": [
+    {
+      "id": "en-01",
+      "text": "Yes."
+    },
+    {
+      "id": "en-02",
+      "text": "No, never."
+    },
+    {
+      "id": "en-03",
+      "text": "Where is the nearest shop?"
+    },
+    {
+      "id": "en-04",
+      "text": "I cannot remember any more."
+    },
+    {
+      "id": "en-05",
+      "text": "Who else wants more tea?"
+    },
+    {
+      "id": "en-06",
+      "text": "The soup was warm when I came home."
+    },
+    {
+      "id": "en-07",
+      "text": "I walked home alone."
+    },
+    {
+      "id": "en-08",
+      "text": "He was baking a lemon cake and a big pie."
+    },
+    {
+      "id": "en-09",
+      "text": "I have only baked it once."
+    },
+    {
+      "id": "en-10",
+      "text": "At about eight I took the train home."
+    },
+    {
+      "id": "en-11",
+      "text": "Would you like to drink anything before we start the long walk?"
+    },
+    {
+      "id": "en-long-1",
+      "text": "In the morning I got up at six as always, made coffee and took my daughter to school. On the way back I met the neighbour, who told me that her daughter had started to play the violin in the spring and was practising every evening."
+    },
+    {
+      "id": "en-long-2",
+      "text": "Four of us were sitting at the table when the light suddenly went out. At first we thought it was a fuse, but then we heard steps on the stairs. My brother went to have a look and came back after about five minutes."
+    }
+  ],
+  "es": [
+    {
+      "id": "es-01",
+      "text": "Sí."
+    },
+    {
+      "id": "es-02",
+      "text": "No, nunca."
+    },
+    {
+      "id": "es-03",
+      "text": "¿Dónde está el mercado aquí?"
+    },
+    {
+      "id": "es-04",
+      "text": "Ya no me acuerdo."
+    },
+    {
+      "id": "es-05",
+      "text": "¿Quién más quiere otro café?"
+    },
+    {
+      "id": "es-06",
+      "text": "El arroz estaba caliente cuando llegué a casa."
+    },
+    {
+      "id": "es-07",
+      "text": "Volví a casa solo."
+    },
+    {
+      "id": "es-08",
+      "text": "Preparaba una tarta de manzana y un pan."
+    },
+    {
+      "id": "es-09",
+      "text": "Solo lo he hecho una vez."
+    },
+    {
+      "id": "es-10",
+      "text": "Sobre las ocho cogí el tren para volver a casa."
+    },
+    {
+      "id": "es-11",
+      "text": "¿Quiere desayunar algo antes de empezar el largo viaje?"
+    },
+    {
+      "id": "es-long-1",
+      "text": "Por la mañana me levanté a las seis como siempre, preparé café y llevé a mi hija al colegio. A la vuelta me encontré con el vecino, que me contó que su hija mayor había empezado a tocar el violín y practicaba cada día."
+    },
+    {
+      "id": "es-long-2",
+      "text": "Éramos cuatro sentados a la mesa cuando de repente se apagó la luz. Al principio pensamos que era un fusible, pero después oímos pasos en la escalera. Mi hermano fue a mirar y volvió al cabo de unos cinco minutos."
+    }
+  ],
+  "fi": [
+    {
+      "id": "fi-01",
+      "text": "Kyllä."
+    },
+    {
+      "id": "fi-02",
+      "text": "Ei, en koskaan."
+    },
+    {
+      "id": "fi-03",
+      "text": "Missä on lähin uimahalli?"
+    },
+    {
+      "id": "fi-04",
+      "text": "En muista sitä enää."
+    },
+    {
+      "id": "fi-05",
+      "text": "Kuka muu haluaa kahvia?"
+    },
+    {
+      "id": "fi-06",
+      "text": "Sää oli hyvä, kun tulin kotiin."
+    },
+    {
+      "id": "fi-07",
+      "text": "Kävelin kotiin yksin."
+    },
+    {
+      "id": "fi-08",
+      "text": "Hän leipoi ison kakun ja piiraan."
+    },
+    {
+      "id": "fi-09",
+      "text": "Olen leiponut sen vain kerran."
+    },
+    {
+      "id": "fi-10",
+      "text": "Noin kello kahdeksan menin junalla kotiin."
+    },
+    {
+      "id": "fi-11",
+      "text": "Haluatko syödä jotain, ennen kuin aloitamme pitkän matkan?"
+    },
+    {
+      "id": "fi-long-1",
+      "text": "Aamulla nousin tavalliseen tapaan kello kuusi, keitin kahvia ja vein tyttäreni kouluun. Paluumatkalla tapasin naapurin, joka kertoi, että hänen tyttärensä oli alkanut soittaa pianoa ja harjoitteli joka päivä."
+    },
+    {
+      "id": "fi-long-2",
+      "text": "Istuimme neljästään pöydän ääressä, kun valo yhtäkkiä sammui. Ensin luulimme, että sulake oli palanut, mutta sitten kuulimme askelia portaikosta. Veljeni meni katsomaan ja tuli takaisin noin viiden minuutin kuluttua."
+    }
+  ],
+  "fr": [
+    {
+      "id": "fr-01",
+      "text": "Oui."
+    },
+    {
+      "id": "fr-02",
+      "text": "Non, jamais."
+    },
+    {
+      "id": "fr-03",
+      "text": "Où est la pharmacie ici ?"
+    },
+    {
+      "id": "fr-04",
+      "text": "Je ne m'en souviens plus."
+    },
+    {
+      "id": "fr-05",
+      "text": "Qui d'autre veut encore un peu de café ?"
+    },
+    {
+      "id": "fr-06",
+      "text": "La quiche était chaude quand je suis rentré."
+    },
+    {
+      "id": "fr-07",
+      "text": "Je suis rentré seul à la maison."
+    },
+    {
+      "id": "fr-08",
+      "text": "Il préparait un grand gâteau et du pain."
+    },
+    {
+      "id": "fr-09",
+      "text": "Je ne l'ai lu qu'une seule fois."
+    },
+    {
+      "id": "fr-10",
+      "text": "Vers huit heures, j'ai pris le train pour rentrer."
+    },
+    {
+      "id": "fr-11",
+      "text": "Voulez-vous manger quelque chose avant le départ du premier train ?"
+    },
+    {
+      "id": "fr-long-1",
+      "text": "Je suis rentré chez moi vers le soir, et la cuisine de l'appartement sentait déjà bon. J'ai appelé ma voisine, qui avait passé toute la journée à préparer un grand gâteau. Ensuite nous avons mangé ensemble dans le petit jardin jusqu'à l'arrivée de la nuit."
+    },
+    {
+      "id": "fr-long-2",
+      "text": "Nous étions quatre à table quand la lumière s'est soudain éteinte. Nous avons d'abord pensé à un fusible, mais ensuite nous avons entendu des pas dans l'escalier. Mon frère est allé voir et il est revenu au bout de cinq minutes environ."
+    }
+  ],
+  "hi": [
+    {
+      "id": "hi-01",
+      "text": "हाँ।"
+    },
+    {
+      "id": "hi-02",
+      "text": "नहीं, कभी नहीं।"
+    },
+    {
+      "id": "hi-03",
+      "text": "पास की दुकान कहाँ है?"
+    },
+    {
+      "id": "hi-04",
+      "text": "मुझे अब याद नहीं है।"
+    },
+    {
+      "id": "hi-05",
+      "text": "और किसे चाय चाहिए?"
+    },
+    {
+      "id": "hi-06",
+      "text": "जब मैं घर आया, तब खिचड़ी गरम थी।"
+    },
+    {
+      "id": "hi-07",
+      "text": "मैं अकेला घर गया।"
+    },
+    {
+      "id": "hi-08",
+      "text": "उसने बड़ा केक और रोटियाँ बनाई थीं।"
+    },
+    {
+      "id": "hi-09",
+      "text": "मैंने इसे सिर्फ़ एक बार खाया है।"
+    },
+    {
+      "id": "hi-10",
+      "text": "क़रीब आठ बजे मैं ट्रेन से घर गया।"
+    },
+    {
+      "id": "hi-11",
+      "text": "क्या आप लम्बा सफ़र शुरू होने से पहले कुछ और खाना चाहते हैं?"
+    },
+    {
+      "id": "hi-long-1",
+      "text": "सुबह मैं हमेशा की तरह छह बजे उठा, कॉफ़ी बनाई और अपनी बेटी को स्कूल छोड़ने गया। लौटते समय मुझे पड़ोसी मिला, जिसने बताया कि उसकी बेटी ने पियानो सीखना शुरू किया है और प्रतिदिन अभ्यास करती है।"
+    },
+    {
+      "id": "hi-long-2",
+      "text": "हम चार लोग मेज़ पर बैठे थे, तभी अचानक बत्ती चली गई। पहले हमें लगा कि फ़्यूज़ उड़ गया है, लेकिन फिर हमने सीढ़ियों पर क़दमों की आवाज़ सुनी। मेरा भाई देखने गया और क़रीब पाँच मिनट बाद लौट आया।"
+    }
+  ],
+  "it": [
+    {
+      "id": "it-01",
+      "text": "Sì."
+    },
+    {
+      "id": "it-02",
+      "text": "No, mai."
+    },
+    {
+      "id": "it-03",
+      "text": "Dov'è la farmacia?"
+    },
+    {
+      "id": "it-04",
+      "text": "Non me lo ricordo più."
+    },
+    {
+      "id": "it-05",
+      "text": "Chi altro vuole ancora un po' di uva?"
+    },
+    {
+      "id": "it-06",
+      "text": "La pasta era pronta quando sono tornato a casa."
+    },
+    {
+      "id": "it-07",
+      "text": "Sono tornato a casa da solo."
+    },
+    {
+      "id": "it-08",
+      "text": "Preparava una torta grande e del pane."
+    },
+    {
+      "id": "it-09",
+      "text": "L'ho fatto una volta sola."
+    },
+    {
+      "id": "it-10",
+      "text": "Verso le otto ho preso il treno per tornare a casa."
+    },
+    {
+      "id": "it-11",
+      "text": "Vuole mangiare qualcosa prima di prendere il treno delle sei?"
+    },
+    {
+      "id": "it-long-1",
+      "text": "La mattina mi sono alzato alle sei come sempre, ho preparato il caffè e ho accompagnato mia figlia a scuola. Al ritorno ho incontrato il vicino, che mi ha raccontato che sua figlia aveva cominciato a studiare il pianoforte ogni sera."
+    },
+    {
+      "id": "it-long-2",
+      "text": "Eravamo in quattro a tavola quando all'improvviso si è spenta la luce. All'inizio abbiamo pensato a un fusibile, ma poi abbiamo sentito dei passi sulle scale. Mio fratello è andato a vedere ed è tornato dopo circa cinque minuti."
+    }
+  ],
+  "nl": [
+    {
+      "id": "nl-01",
+      "text": "Ja."
+    },
+    {
+      "id": "nl-02",
+      "text": "Nee, nooit."
+    },
+    {
+      "id": "nl-03",
+      "text": "Waar is een supermarkt?"
+    },
+    {
+      "id": "nl-04",
+      "text": "Ik kan het me niet meer herinneren."
+    },
+    {
+      "id": "nl-05",
+      "text": "Wie wil er nog een kopje koffie?"
+    },
+    {
+      "id": "nl-06",
+      "text": "Het eten was klaar toen ik thuiskwam."
+    },
+    {
+      "id": "nl-07",
+      "text": "Ik ben alleen naar huis gelopen."
+    },
+    {
+      "id": "nl-08",
+      "text": "Hij bakte een kleine taart en brood."
+    },
+    {
+      "id": "nl-09",
+      "text": "Ik heb het maar één keer gedaan."
+    },
+    {
+      "id": "nl-10",
+      "text": "Rond acht uur nam ik de trein naar huis."
+    },
+    {
+      "id": "nl-11",
+      "text": "Wilt u nog iets eten voordat we aan onze lange reis beginnen?"
+    },
+    {
+      "id": "nl-long-1",
+      "text": "'s Morgens stond ik zoals altijd om zes uur op, zette koffie en bracht mijn dochter naar school. Op de terugweg kwam ik de buurman tegen, die vertelde dat zijn dochter sinds de zomer piano speelt en elke avond flink oefent."
+    },
+    {
+      "id": "nl-long-2",
+      "text": "We zaten met vier mensen aan tafel toen plotseling het licht uitging. Eerst dachten we aan een zekering, maar toen hoorden we voetstappen op de trap. Mijn broer ging kijken en kwam na ongeveer vijf minuten terug."
+    }
+  ],
+  "pl": [
+    {
+      "id": "pl-01",
+      "text": "Tak."
+    },
+    {
+      "id": "pl-02",
+      "text": "Nie, nigdy."
+    },
+    {
+      "id": "pl-03",
+      "text": "Gdzie jest najbliższa pizzeria?"
+    },
+    {
+      "id": "pl-04",
+      "text": "Już tego nie pamiętam."
+    },
+    {
+      "id": "pl-05",
+      "text": "Kto jeszcze chce więcej kawy?"
+    },
+    {
+      "id": "pl-06",
+      "text": "Ciasto było gorące, kiedy wróciłem do domu."
+    },
+    {
+      "id": "pl-07",
+      "text": "Wróciłem do domu sam."
+    },
+    {
+      "id": "pl-08",
+      "text": "Upiekł dobry tort i bochenek chleba."
+    },
+    {
+      "id": "pl-09",
+      "text": "Gotowałem je tylko jeden raz."
+    },
+    {
+      "id": "pl-10",
+      "text": "Około ósmej pojechałem pociągiem do domu."
+    },
+    {
+      "id": "pl-11",
+      "text": "Czy chce pan coś zjeść, zanim pojedziemy w podróż?"
+    },
+    {
+      "id": "pl-long-1",
+      "text": "Rano wstałem jak zwykle o szóstej, zrobiłem kawę i zaprowadziłem córkę do szkoły. W drodze powrotnej spotkałem sąsiada, który powiedział mi, że jego córka zaczęła grać na pianinie i dużo ćwiczy co wieczór."
+    },
+    {
+      "id": "pl-long-2",
+      "text": "Siedzieliśmy we czworo przy stole, kiedy nagle zgasło światło. Najpierw myśleliśmy, że to bezpiecznik, ale potem usłyszeliśmy kroki na schodach. Mój brat poszedł sprawdzić i wrócił po mniej więcej pięciu minutach."
+    }
+  ],
+  "pt": [
+    {
+      "id": "pt-01",
+      "text": "Sim."
+    },
+    {
+      "id": "pt-02",
+      "text": "Não, nunca."
+    },
+    {
+      "id": "pt-03",
+      "text": "Onde fica a farmácia aqui?"
+    },
+    {
+      "id": "pt-04",
+      "text": "Já não me lembro."
+    },
+    {
+      "id": "pt-05",
+      "text": "Quem mais quer um pouco de feijão?"
+    },
+    {
+      "id": "pt-06",
+      "text": "O arroz estava quente quando cheguei a casa."
+    },
+    {
+      "id": "pt-07",
+      "text": "Voltei para casa sozinho."
+    },
+    {
+      "id": "pt-08",
+      "text": "Ele fazia um bolo de laranja e um pão."
+    },
+    {
+      "id": "pt-09",
+      "text": "Só o li uma única vez."
+    },
+    {
+      "id": "pt-10",
+      "text": "Por volta das oito apanhei o comboio para casa."
+    },
+    {
+      "id": "pt-11",
+      "text": "Quer comer alguma coisa antes de começarmos a viagem de comboio?"
+    },
+    {
+      "id": "pt-long-1",
+      "text": "De manhã levantei-me às seis como sempre, fiz café e levei a minha filha à escola. No caminho de volta encontrei o vizinho, que me contou que a filha tinha começado a tocar piano e estudava todos os dias."
+    },
+    {
+      "id": "pt-long-2",
+      "text": "Éramos quatro à mesa quando de repente a luz se apagou. Primeiro pensámos que era um fusível, mas depois ouvimos passos na escada. O meu irmão foi ver o que era e voltou passados cerca de cinco minutos."
+    }
+  ],
+  "ru": [
+    {
+      "id": "ru-01",
+      "text": "Да."
+    },
+    {
+      "id": "ru-02",
+      "text": "Нет, никогда."
+    },
+    {
+      "id": "ru-03",
+      "text": "Где ближайшая остановка?"
+    },
+    {
+      "id": "ru-04",
+      "text": "Я уже не помню."
+    },
+    {
+      "id": "ru-05",
+      "text": "Кто ещё хочет компота?"
+    },
+    {
+      "id": "ru-06",
+      "text": "Суп был ещё горячим, когда я пришёл домой."
+    },
+    {
+      "id": "ru-07",
+      "text": "Я пошёл домой один."
+    },
+    {
+      "id": "ru-08",
+      "text": "Он испёк большой пирог и булочки."
+    },
+    {
+      "id": "ru-09",
+      "text": "Я варил его только один раз."
+    },
+    {
+      "id": "ru-10",
+      "text": "Около восьми я поехал домой на поезде."
+    },
+    {
+      "id": "ru-11",
+      "text": "Хотите что-нибудь съесть, прежде чем мы отправимся в поездку?"
+    },
+    {
+      "id": "ru-long-1",
+      "text": "Утром я, как всегда, встал в шесть часов, сварил кофе и отвёл дочь в школу. На обратном пути я встретил соседа, который рассказал мне, что его дочь начала играть на пианино и учится каждый день."
+    },
+    {
+      "id": "ru-long-2",
+      "text": "Мы сидели вчетвером за столом, когда вдруг погас свет. Сначала мы подумали, что перегорела пробка, но потом услышали шаги на лестнице. Мой брат пошёл посмотреть и вернулся примерно через пять минут."
+    }
+  ],
+  "sv": [
+    {
+      "id": "sv-01",
+      "text": "Ja."
+    },
+    {
+      "id": "sv-02",
+      "text": "Nej, aldrig."
+    },
+    {
+      "id": "sv-03",
+      "text": "Var ligger bageriet?"
+    },
+    {
+      "id": "sv-04",
+      "text": "Jag minns inte längre."
+    },
+    {
+      "id": "sv-05",
+      "text": "Vem mer vill ha mer kaffe?"
+    },
+    {
+      "id": "sv-06",
+      "text": "Middagen var varm när jag kom hem."
+    },
+    {
+      "id": "sv-07",
+      "text": "Jag gick hem ensam."
+    },
+    {
+      "id": "sv-08",
+      "text": "Han bakade en stor kaka och ett bröd."
+    },
+    {
+      "id": "sv-09",
+      "text": "Jag har bara smakat den en enda gång."
+    },
+    {
+      "id": "sv-10",
+      "text": "Vid åttatiden tog jag tåget hem."
+    },
+    {
+      "id": "sv-11",
+      "text": "Vill du äta något innan vi börjar den långa resan hem?"
+    },
+    {
+      "id": "sv-long-1",
+      "text": "På morgonen gick jag upp klockan sex som vanligt, kokade kaffe och följde min dotter till skolan. På vägen tillbaka träffade jag grannen, som berättade att hans dotter hade börjat spela piano och övade hemma varje dag."
+    },
+    {
+      "id": "sv-long-2",
+      "text": "Vi satt fyra personer vid bordet när ljuset plötsligt slocknade. Först trodde vi att det var en säkring, men sedan hörde vi steg i trappan. Min bror gick ut för att titta och kom tillbaka efter ungefär fem minuter."
+    }
+  ],
+  "tr": [
+    {
+      "id": "tr-01",
+      "text": "Evet."
+    },
+    {
+      "id": "tr-02",
+      "text": "Hayır, asla."
+    },
+    {
+      "id": "tr-03",
+      "text": "En yakın pastane nerede?"
+    },
+    {
+      "id": "tr-04",
+      "text": "Artık hatırlamıyorum."
+    },
+    {
+      "id": "tr-05",
+      "text": "Başka kim baklava ister?"
+    },
+    {
+      "id": "tr-06",
+      "text": "Eve geldiğimde çay sıcaktı."
+    },
+    {
+      "id": "tr-07",
+      "text": "Eve yalnız yürüdüm."
+    },
+    {
+      "id": "tr-08",
+      "text": "Büyük bir tart ve bir ekmek yapıyordu."
+    },
+    {
+      "id": "tr-09",
+      "text": "Onu sadece bir kez yaptım."
+    },
+    {
+      "id": "tr-10",
+      "text": "Saat sekiz civarında trenle eve gittim."
+    },
+    {
+      "id": "tr-11",
+      "text": "Yolculuğa başlamadan önce bir çorba içmek ister misiniz?"
+    },
+    {
+      "id": "tr-long-1",
+      "text": "Sabah her zamanki gibi saat altıda kalktım, kahve yaptım ve kızımı okula götürdüm. Dönüş yolunda komşuyla karşılaştım, kızının ilkbahardan beri piyano çaldığını ve her akşam evinde çalıştığını anlattı."
+    },
+    {
+      "id": "tr-long-2",
+      "text": "Dört kişi masada otururken birden ışık söndü. Önce sigortanın attığını düşündük, ama sonra merdivenlerde ayak sesleri duyduk. Kardeşim bakmaya gitti ve yaklaşık beş dakika sonra geri döndü."
+    }
+  ],
+  "he": [
+    {
+      "id": "he-dates-1",
+      "text": "ביום 24.11.2026 בשעה 17:45 הגעתי לחנות ברחוב הרצל 112, ובשעה 18:20 דיברתי עם הפקיד. ביום 25.11.2026 בשעה 08:15 חזרתי הביתה, ובשעה 09:30 התקשרתי לאחי. אחר כך נסענו יחד לעבודה."
+    }
+  ]
+}

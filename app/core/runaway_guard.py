@@ -27,17 +27,21 @@ TOKENS_PER_SECOND = 25
 
 # Seconds one spoken letter takes, measured with tools/runaway-benchmark (whose
 # table tests/test_runaway_guard.py holds equal to this one).
-SECONDS_PER_LETTER = {"ar": 0.07, "de": 0.07, "he": 0.105, "ja": 0.135, "ko": 0.12, "ms": 0.08, "no": 0.065}
-# A language nobody measured: slower than the slowest measured one.
-DEFAULT_SECONDS_PER_LETTER = 0.14
+SECONDS_PER_LETTER = {
+    "ar": 0.07, "da": 0.09, "de": 0.07, "el": 0.07, "en": 0.06, "es": 0.065, "fi": 0.085,
+    "fr": 0.065, "he": 0.105, "hi": 0.17, "it": 0.08, "ja": 0.135, "ko": 0.12, "ms": 0.08,
+    "nl": 0.07, "no": 0.065, "pl": 0.075, "pt": 0.085, "ru": 0.085, "sv": 0.085, "tr": 0.085,
+}  # fmt: skip
+# A language nobody measured: slower than every measured one.
+DEFAULT_SECONDS_PER_LETTER = 0.18
 # Characters that are read as whole words, whatever the language. Measured: up to
 # 0.6 s per digit (Hebrew years), 0.37 s per letter of BMW or USB, 0.26 s per kanji.
 SECONDS_PER_DIGIT = 0.5
 SECONDS_PER_SPELLED_LETTER = 0.35
 SECONDS_PER_IDEOGRAPH = 0.25
 
-# Both bounds are PACE x expected seconds plus a pause. No normal clip among 620
-# measured ones took more than 92 % of the lower bound or 73 % of the budget.
+# Both bounds are PACE x expected seconds plus a pause. No normal clip among 1290
+# measured ones took more than 92 % of the lower bound or 76 % of the budget.
 PACE = 1.3
 LONG_PAUSE_SECONDS = 2.5
 BUDGET_PAUSE_SECONDS = 4.0
