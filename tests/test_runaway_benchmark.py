@@ -85,6 +85,40 @@ def test_lost_speech_on_measured_clips(text_id, speech, lost):
     assert bench.is_speech_lost(*TEXTS[text_id], speech) is lost
 
 
+@pytest.mark.parametrize(
+    ("text_id", "seconds", "cut"),
+    [("he-22", 1.4, True), ("he-long-1", 13.0, True), ("he-long-2", 8.76, True), ("he-long-3", 6.64, True),
+     ("he-34", 1.84, True), ("he-34", 2.56, True),
+     ("he-37", 3.08, False), ("he-39", 3.84, False), ("he-long-2", 14.88, False), ("it-long-1", 11.84, False),
+     ("it-11", 3.24, False), ("ru-long-2", 11.56, False), ("de-long-1", 14.12, False), ("he-dates-1", 17.96, False),
+     ("he-01", 0.6, False)],
+)  # fmt: skip
+def test_cut_speech_on_measured_clips(text_id, seconds, cut):
+    """The first six stop in the middle of their text by transcription, the others are the shortest complete ones."""
+    assert bench.is_cut_short(*TEXTS[text_id], seconds) is cut
+
+
+@pytest.mark.parametrize(
+    ("language", "text", "seconds"),
+    [
+        ("ko", "저는 Microsoft Word와 Google Chrome을 사용합니다.", 2.88),
+        ("hi", "मैंने Microsoft Word और Google Chrome खोला।", 3.72),
+        ("ja", "彼はFacebook MessengerとInstagramで連絡しました。", 3.6),
+        ("fr", "Ils étaient beaucoup trop nombreux devant les grands immeubles.", 2.88),
+        ("en", "Throughout the night, though, the neighbours brought us through it.", 2.8),
+    ],
+)
+def test_text_that_is_spoken_fast_is_not_cut(language, text, seconds):
+    """Latin words between other letters, and words with many silent letters, at their shortest measured length."""
+    assert not bench.is_cut_short(language, text, seconds)
+
+
+def test_the_time_of_the_letters_alone():
+    letter = bench.SECONDS_PER_CHARACTER
+    assert bench.least_seconds("de", "USB, 12 Uhr.") == pytest.approx(8 * letter["de"])
+    assert bench.least_seconds("he", "הוא WhatsApp") == pytest.approx(3 * letter["he"] + 8 * letter["en"])
+
+
 def test_a_runaway_without_its_silence_still_counts_as_lost():
     row = bench.figures([_record("he-long-1", 1, 2.5, speech_seconds=2.0)])
     assert (row["runaways"], row["speech_lost"]) == (0, 1)
@@ -202,12 +236,13 @@ def _write(path, records):
 def test_compare_prints_rates_and_p(tmp_path, capsys):
     before = [_record("he-18", run, 39.96 if run <= 10 else 2.4) for run in range(1, 21)]
     before[0]["speech_seconds"] = 0.1
+    before[1]["audio_seconds"] = 1.1
     after = [_record("he-18", run, 2.4, regenerations=1) for run in range(1, 21)]
     files = _write(tmp_path / "b.jsonl", before), _write(tmp_path / "a.jsonl", after)
     assert bench.main(["compare", *files]) == 0
     old, new = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| he ")]
-    assert old.startswith("| he | before | 50.0 % |")
-    assert new.startswith("| he | after | 0.0 % | 0.000436 | 1 | 20 | 0 | 0 | 0 |")
+    assert old.startswith("| he | before | 45.0 % |  |  |  | 20 | 0 | 9 | 1 | 1 |")
+    assert new.startswith("| he | after | 0.0 % | 0.00123 | 1 | 1 | 20 | 0 | 0 | 0 | 0 |")
     assert new.endswith("| 20 | 20 |")
 
 

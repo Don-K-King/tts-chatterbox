@@ -5,7 +5,8 @@ comparing a measurement before it with one after it. Python standard library onl
 
 The autoregressive speech model sometimes misses the end of a sentence and generates on: syllables
 nobody wrote, or long silence, at most up to its token limit (1000 tokens, 40 s of audio). The text
-itself is often not finished: a few words, then silence to the end of the clip.
+itself is often not finished: a few words, then silence to the end of the clip. More rarely it ends too
+early, in the middle of the text.
 
 ## Use
 
@@ -74,7 +75,8 @@ took 20 s or more and are beyond doubt. `summary` shows how much room the rule h
 
 The rule holds for texts of one chunk (280 characters). A new language needs at least ten short and two
 long texts in a corpus, and its measured rate in `SECONDS_PER_CHARACTER` here and in
-`SECONDS_PER_LETTER` of the guard; a test holds the two tables equal.
+`SECONDS_PER_LETTER` of the guard; a test holds the two tables equal. One that is not written in Latin
+letters also belongs into `NOT_LATIN` of both.
 
 ## Lost speech
 
@@ -82,6 +84,15 @@ long texts in a corpus, and its measured rate in `SECONDS_PER_CHARACTER` here an
 seconds of the rule above). It is independent of the clip length, so a change that only cuts the silence off a
 runaway, and leaves the words missing, still shows. Normal clips sound for at least 0.57 of that time.
 It is a lower bound: a clip that lost a third of its text passes.
+
+## Cut speech
+
+`cut_short` counts clips that end in the middle of their text: shorter than 0.75 of the time of the letters
+alone (`is_cut_short()`; a digit or the U of `USB` counts as one letter, Latin words between other letters at the
+pace of English). Every transcribed clip below that bound had lost part of its text. The shortest complete
+clips lie at 0.77 to 0.80, with other voices, with an exaggeration of up to 1.5 and with French and English
+words full of silent letters as well. Half a second of silence hides a missing word in a text of one to
+three words: there the figure says little.
 
 `pause_max` is the longest silence in any clip. Normal clips pause for up to 2.5 s. It shows a clip that
 went silent in the middle, ended by itself and stayed below the runaway limit. `-` in files without
@@ -92,8 +103,8 @@ None of the figures says whether the words are right. That takes a transcription
 
 ## Reading a comparison
 
-`p runaways` and `p speech_lost` are two-sided exact tests (Fisher) on the two counts of that name.
+`p runaways`, `p speech_lost` and `p cut_short` are two-sided exact tests (Fisher) on the two counts of that name.
 They treat clips as independent; clips of one text are related, so read a p close to 0.05 as "measure
-more". `audio_p5` and `audio_median` must not drop and `speech_lost` must fall with the runaways: a fix
-that cuts speech off would show there. `regenerated` counts clips with at least one regeneration,
+more". `audio_p5` and `audio_median` must not drop, `speech_lost` must fall with the runaways and
+`cut_short` must not rise: a fix that cuts speech off would show there. `regenerated` counts clips with at least one regeneration,
 `regenerations` all of them.

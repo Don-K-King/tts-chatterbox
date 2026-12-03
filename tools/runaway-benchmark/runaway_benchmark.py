@@ -60,6 +60,10 @@ LIMIT_FACTOR = 1.3
 LIMIT_OFFSET_SECONDS = 2.5
 # Share of the expected speaking time below which words are missing for certain.
 LOST_FACTOR = 0.5
+# Share of the time of its letters alone below which a clip ended before its text did.
+CUT_FACTOR = 0.75
+# Names and brands in Latin letters are spoken at the pace of English there.
+NOT_LATIN = {"ar", "el", "he", "hi", "ja", "ko", "ru"}
 # A window of a clip is sound above this level (-40 dB of full scale).
 SOUND_WINDOW_SECONDS = 0.1
 SOUND_LEVEL = 0.01
@@ -102,6 +106,18 @@ def is_speech_lost(language: str, text: str, speech_seconds: float) -> bool:
     silence off would pass is_runaway() with most of the text still missing.
     """
     return speech_seconds < LOST_FACTOR * expected_seconds(language, text)
+
+
+def least_seconds(language: str, text: str) -> float:
+    """The time of the letters alone. A digit or the U of USB counts as one: they take longer, but how much varies."""
+    spoken = [char for char in text if unicodedata.category(char)[0] in "LN"]
+    latin = sum("LATIN" in unicodedata.name(char, "") for char in spoken) if language in NOT_LATIN else 0
+    return SECONDS_PER_CHARACTER[language] * (len(spoken) - latin) + SECONDS_PER_CHARACTER["en"] * latin
+
+
+def is_cut_short(language: str, text: str, audio_seconds: float) -> bool:
+    """The clip ended in the middle of its text, its own silence included."""
+    return audio_seconds < CUT_FACTOR * least_seconds(language, text)
 
 
 def load_corpus(path: Path = CORPUS) -> dict[str, list[dict[str, str]]]:
@@ -339,6 +355,7 @@ def figures(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "errors": len(records) - len(clips),
         "runaways": sum(flags),
         "speech_lost": sum(is_speech_lost(r["language"], r["text"], r["speech_seconds"]) for r in clips),
+        "cut_short": sum(is_cut_short(r["language"], r["text"], r["audio_seconds"]) for r in clips),
         "audio_p5": percentile(seconds, 5) if clips else None,
         "audio_median": percentile(seconds, 50) if clips else None,
         "audio_p95": percentile(seconds, 95) if clips else None,
@@ -368,9 +385,11 @@ def cell(value: Any) -> str:
     return f"{value:.2f}" if isinstance(value, float) else str(value)
 
 
+# The counts compare tests, each with a p value of its own.
+TESTED = ("runaways", "speech_lost", "cut_short")
 COLUMNS = (
-    "clips", "errors", "runaways", "speech_lost", "audio_p5", "audio_median", "audio_p95", "pause_max", "wall_median",
-    "wall_p95", "wall_max", "normal_max", "runaway_min", "regenerated", "regenerations",
+    "clips", "errors", "runaways", "speech_lost", "cut_short", "audio_p5", "audio_median", "audio_p95", "pause_max",
+    "wall_median", "wall_p95", "wall_max", "normal_max", "runaway_min", "regenerated", "regenerations",
 )  # fmt: skip
 
 
@@ -395,13 +414,11 @@ def compare_table(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> 
         if name not in groups[1]:
             continue
         old, new = groups[0][name], groups[1][name]
-        tests = [
-            f"{fisher_exact(old[count], old['clips'], new[count], new['clips']):.3g}" for count in ("runaways", "speech_lost")
-        ]
-        for side, row, p_texts in (("before", old, ["", ""]), ("after", new, tests)):
+        tests = [f"{fisher_exact(old[count], old['clips'], new[count], new['clips']):.3g}" for count in TESTED]
+        for side, row, p_texts in (("before", old, [""] * len(TESTED)), ("after", new, tests)):
             rate = f"{100 * row['runaways'] / row['clips']:.1f} %" if row["clips"] else None
             rows.append((name, side, rate, *p_texts, *(row[column] for column in COLUMNS)))
-    return table(("language", "file", "runaway rate", "p runaways", "p speech_lost", *COLUMNS), rows)
+    return table(("language", "file", "runaway rate", *(f"p {count}" for count in TESTED), *COLUMNS), rows)
 
 
 def same_measurement(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> None:
