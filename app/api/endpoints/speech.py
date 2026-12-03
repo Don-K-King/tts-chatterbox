@@ -11,6 +11,7 @@ import torchaudio as ta
 import base64
 import json
 import struct
+from contextlib import asynccontextmanager
 from typing import Optional, List, Dict, Any, AsyncGenerator
 from fastapi import (
     APIRouter,
@@ -23,7 +24,7 @@ from fastapi import (
     Depends,
     Body,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from fastapi import Request
 from pydantic import ValidationError
 
@@ -55,6 +56,9 @@ router = add_route_aliases(base_router)
 
 # Request counter for memory management
 REQUEST_COUNTER = 0
+
+# How often a plain (not streamed) request looks whether its client is still there
+DISCONNECT_POLL_SECONDS = 0.5
 
 # Supported audio formats for voice uploads
 SUPPORTED_AUDIO_FORMATS = {'.mp3', '.wav', '.flac', '.m4a', '.ogg'}
@@ -407,6 +411,49 @@ def _speech_headers(speech_report: SpeechReport) -> Dict[str, str]:
     }
 
 
+async def _answer_complete_speech(request: Request, **speech: Any) -> Response:
+    """The plain audio answer of generate_speech_internal(**speech).
+
+    The server cancels a streamed answer when its client hangs up, but not a plain
+    handler: without this, new attempts and further chunks nobody waits for would
+    keep the one inference slot.
+    """
+    speech_report = SpeechReport()
+    generation = asyncio.create_task(generate_speech_internal(**speech, speech_report=speech_report))
+    try:
+        while not generation.done():
+            await asyncio.wait({generation}, timeout=DISCONNECT_POLL_SECONDS)
+            if not generation.done() and await request.is_disconnected():
+                logger.info("Client disconnected, speech generation cancelled")
+                break
+    finally:
+        # Also when this handler is cancelled itself. The wait matters: an uploaded
+        # voice file is deleted right after, and the running attempt may still read it.
+        if not generation.done():
+            generation.cancel()
+            await asyncio.wait({generation})
+
+    if generation.cancelled():
+        # Nobody receives this. No error status: /metrics counts a client that hangs
+        # up as no synthesis error, on the streaming routes neither.
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return StreamingResponse(
+        io.BytesIO(generation.result().getvalue()),
+        media_type="audio/wav",
+        headers=_speech_headers(speech_report),
+    )
+
+
+@asynccontextmanager
+async def _status_ends_when_cancelled(request_id: str) -> AsyncGenerator[None, None]:
+    """Without it, /status calls a cancelled request running until the next one starts."""
+    try:
+        yield
+    except asyncio.CancelledError:
+        update_tts_status(request_id, TTSStatus.ERROR, error_message="Cancelled")
+        raise
+
+
 async def generate_speech_internal(
     text: str,
     voice_sample_path: str,
@@ -486,7 +533,7 @@ async def generate_speech_internal(
     voice_prompt = await get_or_load_voice_prompt(voice_sample_path)
     conversation_state = await get_conversation_state(conversation_id)
 
-    async with conversation_state.lock:
+    async with _status_ends_when_cancelled(request_id), conversation_state.lock:
         slot, slot_name, _ = ensure_slot(conversation_state, voice_prompt, language_id)
         cached_audio = get_cached_audio(conversation_id, slot, text, language_id)
         if cached_audio is not None:
@@ -1229,8 +1276,8 @@ async def text_to_speech(request: Request, tts_request: TTSRequest = Depends(par
         )
     else:
         # Standard audio generation
-        speech_report = SpeechReport()
-        buffer = await generate_speech_internal(
+        return await _answer_complete_speech(
+            request,
             text=tts_request.input,
             voice_sample_path=voice_sample_path,
             conversation_id=tts_request.conversation_id,
@@ -1243,17 +1290,7 @@ async def text_to_speech(request: Request, tts_request: TTSRequest = Depends(par
             stream_format=tts_request.stream_format,
             speed=tts_request.speed,
             request_context=request_context,
-            speech_report=speech_report,
         )
-        
-        # Create response
-        response = StreamingResponse(
-            io.BytesIO(buffer.getvalue()),
-            media_type="audio/wav",
-            headers=_speech_headers(speech_report)
-        )
-        
-        return response
 
 
 @router.post(
@@ -1469,8 +1506,8 @@ async def text_to_speech_with_upload(
             )
         else:
             # Generate speech using internal function
-            speech_report = SpeechReport()
-            buffer = await generate_speech_internal(
+            return await _answer_complete_speech(
+                request,
                 text=input,
                 voice_sample_path=voice_sample_path,
                 conversation_id=conversation_id,
@@ -1483,17 +1520,7 @@ async def text_to_speech_with_upload(
                 stream_format=stream_format,
                 speed=speed,
                 request_context=request_context,
-                speech_report=speech_report,
             )
-            
-            # Create response
-            response = StreamingResponse(
-                io.BytesIO(buffer.getvalue()),
-                media_type="audio/wav",
-                headers=_speech_headers(speech_report)
-            )
-            
-            return response
         
     finally:
         # Clean up temporary voice file

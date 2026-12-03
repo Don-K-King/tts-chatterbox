@@ -8,15 +8,19 @@ source: the real generate() and T3.inference() on tiny random weights.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import importlib
 import importlib.util
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 import tarfile
 import threading
+import time
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,6 +42,7 @@ with stubbed_missing_model_dependencies():
     guard = importlib.import_module("app.core.runaway_guard")
     scheduler = importlib.import_module("app.core.inference_scheduler")
     tts_cache = importlib.import_module("app.core.tts_cache")
+    app_status = importlib.import_module("app.core.status")
     Config = importlib.import_module("app.config").Config
 
 _spec = importlib.util.spec_from_file_location("runaway_benchmark_for_guard", BENCHMARK)
@@ -456,10 +461,9 @@ def test_concurrent_requests_keep_their_own_reports():
 
 
 @pytest.fixture
-def speak_over_http(tmp_path, monkeypatch):
-    """POST to the real app; only the voice lookup and the model are stand-ins."""
+def load_model(tmp_path, monkeypatch):
+    """The real app's speech routes; only the voice lookup and the model are stand-ins."""
     import torch
-    from fastapi.testclient import TestClient
 
     class AudioModel(FakeModel):
         def generate(self, **kwargs):
@@ -471,11 +475,23 @@ def speak_over_http(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "resolve_voice_path_and_language", lambda _voice: (str(voice), "he"))
     monkeypatch.setattr(speech, "is_multilingual", lambda: True)
     asyncio.run(tts_cache.reset_caches())
+
+    def load(*steps, **kwargs):
+        model = AudioModel(*steps, **kwargs)
+        monkeypatch.setattr(speech, "get_model", lambda: model)
+        return model
+
+    return load
+
+
+@pytest.fixture
+def speak_over_http(load_model):
+    from fastapi.testclient import TestClient
+
     client = TestClient(app_main.app)
 
     def post(*steps, path="/v1/audio/speech", text=TEXT, conversation="one", **fields):
-        model = AudioModel(*steps)
-        monkeypatch.setattr(speech, "get_model", lambda: model)
+        model = load_model(*steps)
         body = {"input": text, "conversation_id": conversation, **fields}
         answer = client.post(path, **({"data": body} if path.endswith("upload") else {"json": body}))
         assert answer.status_code == 200, answer.text
@@ -518,6 +534,147 @@ def test_speech_that_is_only_a_little_slow_is_kept_for_the_conversation(speak_ov
     answer, _model = speak_over_http(DOUBTFUL, DOUBTFUL, DOUBTFUL)
     cached, model = speak_over_http()
     assert (cached.content, model.t3.limits) == (answer.content, [])
+
+
+@pytest.fixture
+def server_port(monkeypatch):
+    """The real app behind a real uvicorn: only that tells the app that a client hung up."""
+    import uvicorn
+
+    monkeypatch.setattr(speech, "DISCONNECT_POLL_SECONDS", 0.02)
+    listener = socket.create_server(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app_main.app, lifespan="off", log_config=None, timeout_graceful_shutdown=10))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+    thread.start()
+    yield listener.getsockname()[1]
+    server.should_exit = True
+    thread.join(20)
+    listener.close()
+    assert not thread.is_alive()
+
+
+def wait_until(condition, seconds=10):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+@pytest.mark.parametrize("hangs_up", [True, False], ids=["hangs up", "stays"])
+@pytest.mark.parametrize(
+    ("path", "content_type", "encode"),
+    [
+        ("/v1/audio/speech", "application/json", json.dumps),
+        ("/v1/audio/speech/upload", "application/x-www-form-urlencoded", urllib.parse.urlencode),
+    ],
+)
+def test_a_plain_request_is_given_up_with_its_client(
+    load_model, server_port, caplog, hangs_up, path, content_type, encode
+):
+    """The client leaves during the first attempt: no second one, and no further chunk."""
+    release, running = threading.Event(), threading.Event()
+
+    def before_attempt():
+        running.set()
+        assert release.wait(30)
+
+    model = load_model(RUNS_ON, NORMAL, NORMAL, before_attempt=before_attempt)
+    long_text = f"{TEXT} " * 40
+    chunks = speech.split_text_into_chunks(long_text, Config.MAX_CHUNK_LENGTH)
+    assert len(chunks) == 2
+    body = encode({"input": long_text, "conversation_id": "one"})
+    client = http.client.HTTPConnection("127.0.0.1", server_port, timeout=30)
+    try:
+        with caplog.at_level(logging.INFO, logger=speech.logger.name):
+            client.request("POST", path, body, {"Content-Type": content_type})
+            assert running.wait(10)
+            if hangs_up:
+                client.close()
+            gone = wait_until(lambda: "Client disconnected" in caplog.text, 10 if hangs_up else 0.3)
+        assert gone is hangs_up
+        assert scheduler.get_inference_queue_stats()["active"] == 1, "the slot is taken while the thread runs"
+        release.set()
+        if hangs_up:
+            assert wait_until(lambda: not scheduler.get_inference_queue_stats()["active"])
+            assert len(model.t3.limits) == 1
+        else:
+            answer = client.getresponse()
+            assert (answer.status, answer.headers[bench.REGENERATIONS_HEADER]) == (200, "1")
+            assert bench.audio_seconds(answer.read()) >= 2 * NORMAL / 25
+            assert model.vocoded == [NORMAL, NORMAL]
+        assert wait_until(lambda: not app_status.get_tts_status()["is_processing"])
+    finally:
+        release.set()
+        client.close()
+
+
+@pytest.mark.parametrize("handler_cancelled", [False, True], ids=["client gone", "handler cancelled"])
+def test_a_given_up_request_ends_only_after_its_running_attempt(load_model, tmp_path, monkeypatch, handler_cancelled):
+    """The upload route deletes the uploaded voice file right after, and the attempt reads it."""
+    monkeypatch.setattr(speech, "DISCONNECT_POLL_SECONDS", 0.01)
+    release, running = threading.Event(), threading.Event()
+
+    def before_attempt():
+        running.set()
+        assert release.wait(30)
+
+    load_model(RUNS_ON, before_attempt=before_attempt)
+
+    class FakeRequest:
+        async def is_disconnected(self):
+            return running.is_set() and not handler_cancelled
+
+    async def scenario():
+        answer = asyncio.create_task(
+            speech._answer_complete_speech(
+                FakeRequest(), text=TEXT, voice_sample_path=str(tmp_path / "voice.wav"), conversation_id="one"
+            )
+        )
+        await asyncio.to_thread(running.wait, 10)
+        if handler_cancelled:
+            answer.cancel()
+        await asyncio.sleep(0.1)
+        waited = not answer.done()
+        release.set()
+        done, _pending = await asyncio.wait({answer}, timeout=10)
+        assert done and waited
+        assert answer.cancelled() is handler_cancelled
+        # Not an error status: the metrics middleware would count a synthesis error.
+        assert handler_cancelled or answer.result().status_code == 204
+
+    asyncio.run(scenario())
+
+
+def test_an_error_of_the_model_is_the_answer_of_a_plain_request(load_model):
+    from fastapi.testclient import TestClient
+
+    def before_attempt():
+        raise RuntimeError("CUDA out of memory")
+
+    load_model(NORMAL, before_attempt=before_attempt)
+    answer = TestClient(app_main.app).post("/v1/audio/speech", json={"input": TEXT, "conversation_id": "one"})
+    assert (answer.status_code, answer.json()["error"]["type"]) == (500, "generation_error")
+
+
+def test_a_request_cancelled_in_the_queue_is_no_longer_called_running(load_model, tmp_path):
+    load_model()
+
+    async def scenario():
+        conversation = await tts_cache.get_conversation_state("one")
+        async with conversation.lock:
+            waiting = asyncio.create_task(
+                speech.generate_speech_internal(
+                    text=TEXT, voice_sample_path=str(tmp_path / "voice.wav"), conversation_id="one"
+                )
+            )
+            await asyncio.sleep(0.05)
+            assert app_status.get_tts_status()["is_processing"]
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            assert not app_status.get_tts_status()["is_processing"]
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize(

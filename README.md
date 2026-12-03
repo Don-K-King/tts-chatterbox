@@ -89,6 +89,7 @@ plain, streamed, long text - and the warm-up:
 | Last attempt | May run to the model's full limit, so speech that really is this slow is never cut off |
 | No attempt ended by itself | The shortest one is returned, never an error |
 | Conversation cache | Keeps no doubted runaway - no attempt ended by itself, or only the last one after its budget: asking again is a new attempt |
+| The client hangs up | The running attempt ends, then no further attempt and no further chunk, on plain and streaming routes |
 | Not guarded | A chunk whose normal duration alone fills the model's limit of 40 s, such as 280 characters of Japanese with many kanji: every attempt would reach the limit. It gets one attempt, as without the guard |
 | Seen from outside | The answer header `X-Speech-Regenerations` (complete answers, not streams; `0` = no new attempt) and one warning in the log per intervention, without the text. `/metrics` counts one synthesis with the seconds of all its attempts |
 | Cost | A normal clip costs nothing. At the measured 50 tokens per second, the worst case with two new attempts is about 25 s for a short sentence, 55 s for 230 Hebrew letters and 60 s for a chunk whose budget is the model's limit (three clips of 40 s; one took 19 to 22 s), against 20 s without the guard. A client timeout of 60 s can end just before the answer: allow more, or set `RUNAWAY_SPEECH_RETRIES=1` (40 s) |
