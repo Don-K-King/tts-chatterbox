@@ -49,7 +49,8 @@ class SpeechReport:
 
     # Attempts thrown away or doubted, each followed by a new one.
     regenerations: int = 0
-    # Chunks of which no attempt ended by itself: their audio is still a runaway.
+    # Chunks whose audio is still a doubted runaway: no attempt ended by itself,
+    # or only the last one, after the budget.
     unresolved: int = 0
 
 
@@ -125,10 +126,12 @@ class RunawayGuard:
 
     def _inference(self, t3: Any, text: str, language: Optional[str], kwargs: Dict[str, Any]) -> Any:
         full_limit = kwargs["max_new_tokens"]
-        budget = round(budget_seconds(text, language) * TOKENS_PER_SECOND)
-        longest_normal = longest_normal_seconds(text, language) * TOKENS_PER_SECOND
-        if budget >= full_limit:
+        if expected_seconds(text, language) * TOKENS_PER_SECOND >= full_limit:
+            # Even normal speech fills the limit: reaching it says nothing here, and
+            # the next attempt would reach it too.
             return t3.inference(**kwargs)
+        budget = min(round(budget_seconds(text, language) * TOKENS_PER_SECOND), full_limit)
+        longest_normal = longest_normal_seconds(text, language) * TOKENS_PER_SECOND
 
         ended: List[Any] = []
         cut: List[Any] = []
@@ -140,7 +143,7 @@ class RunawayGuard:
             tokens = t3.inference(**{**kwargs, "max_new_tokens": limit})
             length = int(tokens.shape[-1])
             if int(tokens[0, -1]) == t3.hp.stop_speech_token:
-                if length <= longest_normal or length > budget:
+                if length <= longest_normal:
                     return tokens
                 ended.append(tokens)
                 reason = "unusually long"
@@ -156,11 +159,12 @@ class RunawayGuard:
             )
 
         kept = min(ended or cut, key=lambda tokens: int(tokens.shape[-1]))
-        if not ended:
+        kept_length = int(kept.shape[-1])
+        if not ended or kept_length > budget:
             self._report.unresolved += 1
         logger.warning(
-            "Runaway speech, keeping the shortest attempt: language=%s characters=%d attempts=%d seconds=%.1f reason=%s",
-            language, len(text), len(ended) + len(cut), int(kept.shape[-1]) / TOKENS_PER_SECOND,
+            "Runaway speech, keeping the best attempt: language=%s characters=%d attempts=%d seconds=%.1f reason=%s",
+            language, len(text), len(ended) + len(cut), kept_length / TOKENS_PER_SECOND,
             "unusually long" if ended else "no end",
         )
         return kept

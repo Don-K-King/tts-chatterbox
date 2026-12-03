@@ -589,7 +589,7 @@ async def generate_speech_internal(
             ta.save(buffer, final_audio_cpu, model.sr, format="wav")
             buffer.seek(0)
             audio_bytes = buffer.getvalue()
-            # A runaway nobody could resolve is not cached: asking again is a new attempt.
+            # A doubted runaway is not cached: asking again is a new attempt.
             if not speech_report.unresolved:
                 store_audio(conversation_id, slot, text, language_id, audio_bytes)
 

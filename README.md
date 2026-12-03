@@ -79,17 +79,19 @@ store: it installs the same hash locks from the package indexes, deselects the t
 
 The speech model sometimes misses the end of a text. It then drops words or invents syllables and
 goes on, mostly silent, until its limit of 1000 speech tokens (40 s of audio). The same text is
-usually fine in another attempt. `app/core/runaway_guard.py` guards every generation - plain,
-streamed, long text and warm-up:
+usually fine in another attempt. `app/core/runaway_guard.py` guards the generations of every route -
+plain, streamed, long text - and the warm-up:
 
 | Step | Behaviour |
 |---|---|
-| Budget | Each attempt may take 4 s plus 1.3 times the normal duration of its text (letters at the pace of the language; digits, spelled words like `USB` and kanji at their own). The slowest normal clip of the measurement took 73 % of that |
+| Budget | Each attempt may take 4 s plus 1.3 times the normal duration of its text (letters at the pace of the language; digits, spelled words like `USB` and kanji at their own). The slowest normal clip of the measurement took 73 % of that. Never more than the model's limit, which is the budget of long chunks: from about 200 letters in a language without a measured pace, 264 in Hebrew, fewer with digits |
 | New attempt | An attempt that reaches its budget without an end is thrown away and generated again, at most `RUNAWAY_SPEECH_RETRIES` times (default 2). So is one that ended by itself but is longer than 2.5 s plus 1.3 times the normal duration |
 | Last attempt | May run to the model's full limit, so speech that really is this slow is never cut off |
-| No attempt ended by itself | The shortest one is returned, never an error. It is not kept in the conversation cache: asking again is a new attempt |
+| No attempt ended by itself | The shortest one is returned, never an error |
+| Conversation cache | Keeps no doubted runaway - no attempt ended by itself, or only the last one after its budget: asking again is a new attempt |
+| Not guarded | A chunk whose normal duration alone fills the model's limit of 40 s, such as 280 characters of Japanese with many kanji: every attempt would reach the limit. It gets one attempt, as without the guard |
 | Seen from outside | The answer header `X-Speech-Regenerations` (complete answers, not streams; `0` = no new attempt) and one warning in the log per intervention, without the text. `/metrics` counts one synthesis with the seconds of all its attempts |
-| Cost | A normal clip costs nothing. At the measured 50 tokens per second, the worst case with two new attempts is about 25 s for a short sentence, 55 s for 280 Hebrew characters and 60 s for any chunk, against 20 s without the guard: set client timeouts accordingly |
+| Cost | A normal clip costs nothing. At the measured 50 tokens per second, the worst case with two new attempts is about 25 s for a short sentence, 55 s for 230 Hebrew letters and 60 s for a chunk whose budget is the model's limit (three clips of 40 s; one took 19 to 22 s), against 20 s without the guard. A client timeout of 60 s can end just before the answer: allow more, or set `RUNAWAY_SPEECH_RETRIES=1` (40 s) |
 | Off | `RUNAWAY_SPEECH_RETRIES=0` |
 
 How often a running service runs away is measured with

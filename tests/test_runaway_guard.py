@@ -141,11 +141,13 @@ def test_a_runaway_is_stopped_at_its_budget_and_spoken_again(runaways):
 
 
 def test_speech_that_is_really_this_long_is_not_cut():
-    """A voice far slower than the formula assumes: the last attempt runs to its own end."""
+    """A voice far slower than the formula assumes: the last attempt runs to its own end.
+
+    The guard cannot tell it from a runaway that ends late, so it stays in doubt."""
     slow = 900
     model, report = FakeModel(slow, slow, slow), guard.SpeechReport()
     assert speak(model, report=report) == slow
-    assert report == guard.SpeechReport(regenerations=2, unresolved=0)
+    assert report == guard.SpeechReport(regenerations=2, unresolved=1)
 
 
 def test_without_any_end_the_shortest_attempt_is_returned():
@@ -189,10 +191,46 @@ def test_a_negative_setting_stops_the_service(monkeypatch):
         Config.validate()
 
 
-def test_a_text_whose_budget_reaches_the_full_limit_is_left_to_upstream():
-    model = FakeModel(RUNS_ON)
-    assert speak(model, text="א" * 280) == FULL_LIMIT
-    assert model.t3.limits == [FULL_LIMIT]
+# Chunks near the 280-character limit whose budget alone would exceed the model's limit.
+LONG_CHUNKS = {
+    "he": (
+        "ביום 24.11.2026 בשעה 17:45 הגעתי לחנות ברחוב הרצל 112, ובשעה 18:20 דיברתי עם הפקיד. "
+        "ביום 25.11.2026 בשעה 08:15 חזרתי הביתה, ובשעה 09:30 התקשרתי לאחי. אחר כך נסענו יחד לעבודה."
+    ),
+    "fr": (
+        "Je suis rentré chez moi vers le soir, et la cuisine de l'appartement sentait déjà bon. J'ai "
+        "appelé ma voisine, qui avait passé toute la journée à préparer un grand gâteau. Ensuite nous "
+        "avons mangé ensemble dans le petit jardin jusqu'à l'arrivée de la nuit."
+    ),
+}
+
+
+@pytest.mark.parametrize("language", LONG_CHUNKS)
+def test_a_chunk_whose_budget_exceeds_the_full_limit_is_guarded_by_that_limit(language):
+    text = LONG_CHUNKS[language]
+    assert len(text) <= Config.MAX_CHUNK_LENGTH
+    assert guard.budget_seconds(text, language) * guard.TOKENS_PER_SECOND > FULL_LIMIT
+
+    model, report = FakeModel(RUNS_ON, 500), guard.SpeechReport()
+    assert speak(model, text, language, report) == 500
+    assert model.t3.limits == [FULL_LIMIT] * 2
+    assert report == guard.SpeechReport(regenerations=1, unresolved=0)
+
+    model, report = FakeModel(RUNS_ON, RUNS_ON, RUNS_ON), guard.SpeechReport()
+    assert speak(model, text, language, report) == FULL_LIMIT
+    assert model.t3.limits == [FULL_LIMIT] * 3
+    assert report == guard.SpeechReport(regenerations=2, unresolved=1)
+
+
+def test_a_text_that_normally_fills_the_full_limit_gets_one_attempt():
+    """Reaching the limit is no sign of a runaway there, and every attempt would reach it."""
+    seconds_at_the_limit = FULL_LIMIT / guard.TOKENS_PER_SECOND
+    letters = round(seconds_at_the_limit / guard.SECONDS_PER_LETTER["he"])
+    for count, attempts in ((letters - 1, 3), (letters + 1, 1)):
+        model, report = FakeModel(RUNS_ON, RUNS_ON, RUNS_ON), guard.SpeechReport()
+        assert speak(model, text="א" * count, report=report) == FULL_LIMIT
+        assert model.t3.limits == [FULL_LIMIT] * attempts
+        assert report.regenerations == attempts - 1
 
 
 def test_the_shared_model_stays_untouched():
@@ -210,10 +248,11 @@ def test_every_intervention_logs_one_line_without_the_text(caplog):
         assert caplog.messages == []
         speak(FakeModel(RUNS_ON, DOUBTFUL, RUNS_ON))
         speak(FakeModel(RUNS_ON, RUNS_ON, RUNS_ON))
+        speak(FakeModel(RUNS_ON, RUNS_ON, 750))
     seconds = f"{BUDGET / 25:.1f}"
     doubtful = f"{DOUBTFUL / 25:.1f}"
     again = f"Runaway speech, generating again: language=he characters={len(TEXT)}"
-    keeping = f"Runaway speech, keeping the shortest attempt: language=he characters={len(TEXT)}"
+    keeping = f"Runaway speech, keeping the best attempt: language=he characters={len(TEXT)}"
     assert caplog.messages == [
         f"{again} attempt=1/3 seconds={seconds} reason=no end",
         f"{again} attempt=2/3 seconds={doubtful} reason=unusually long",
@@ -221,6 +260,9 @@ def test_every_intervention_logs_one_line_without_the_text(caplog):
         f"{again} attempt=1/3 seconds={seconds} reason=no end",
         f"{again} attempt=2/3 seconds={seconds} reason=no end",
         f"{keeping} attempts=3 seconds={seconds} reason=no end",
+        f"{again} attempt=1/3 seconds={seconds} reason=no end",
+        f"{again} attempt=2/3 seconds={seconds} reason=no end",
+        f"{keeping} attempts=3 seconds=30.0 reason=unusually long",
     ]
     assert {record.levelno for record in caplog.records} == {logging.WARNING}
 
@@ -459,15 +501,23 @@ def test_the_regenerations_of_all_chunks_are_added_up(speak_over_http, monkeypat
     assert model.vocoded == [NORMAL, NORMAL]
 
 
-def test_an_unresolved_runaway_is_not_kept_for_the_conversation(speak_over_http):
+@pytest.mark.parametrize("last", [RUNS_ON, 750], ids=["no end", "ended after 30 s"])
+def test_a_doubted_runaway_is_not_kept_for_the_conversation(speak_over_http, last):
     """Asking again must be a new attempt, not the same broken clip from the cache."""
-    answer, _model = speak_over_http(RUNS_ON, RUNS_ON, RUNS_ON)
+    answer, _model = speak_over_http(RUNS_ON, RUNS_ON, last)
     assert answer.headers[bench.REGENERATIONS_HEADER] == "2"
     answer, model = speak_over_http(NORMAL)
     assert model.vocoded == [NORMAL], "the second answer came from the cache"
     cached, model = speak_over_http()
     assert (cached.content, model.t3.limits) == (answer.content, [])
     assert cached.headers[bench.REGENERATIONS_HEADER] == "0"
+
+
+def test_speech_that_is_only_a_little_slow_is_kept_for_the_conversation(speak_over_http):
+    """Ended by itself within its budget three times: a slow voice, not a runaway."""
+    answer, _model = speak_over_http(DOUBTFUL, DOUBTFUL, DOUBTFUL)
+    cached, model = speak_over_http()
+    assert (cached.content, model.t3.limits) == (answer.content, [])
 
 
 @pytest.mark.parametrize(
