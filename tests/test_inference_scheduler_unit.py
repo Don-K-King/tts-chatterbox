@@ -25,6 +25,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEDULER_PATH = ROOT / "app" / "core" / "inference_scheduler.py"
 
 
+@pytest.fixture(autouse=True)
+def check_api_health():
+    """Replaces the session-wide live-server check of conftest.py: these cases need no server."""
+    yield
+
+
 def _scheduler_module():
     if not SCHEDULER_PATH.exists():
         pytest.fail("app/core/inference_scheduler.py is missing")

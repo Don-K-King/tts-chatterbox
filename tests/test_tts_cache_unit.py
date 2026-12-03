@@ -13,6 +13,12 @@ from app.core.tts_cache import (
 )
 
 
+@pytest.fixture(autouse=True)
+def check_api_health():
+    """Replaces the session-wide live-server check of conftest.py: these cases need no server."""
+    yield
+
+
 @pytest.mark.parametrize("languages", [("en", "de"), ("de", "en")])
 def test_conversation_cache_isolated_by_id(tmp_path, languages):
     voice_path = tmp_path / "voice.wav"
