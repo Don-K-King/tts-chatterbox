@@ -1,6 +1,7 @@
 # What the images build with: pip itself, and the setuptools backend that
 # builds chatterbox-tts from its source archive out of the store, with no
-# index.
+# index. setuptools stays below 82, see chatterbox-dependencies.txt: the image
+# installs this lock and the runtime lock into one venv.
 pip
-setuptools
+setuptools<82
 wheel

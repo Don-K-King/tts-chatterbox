@@ -1646,7 +1646,8 @@ def test_dockerfiles_patch_metadata_after_upstream_install_then_run_pip_check():
 
 IMPORT_CHECK = (
     'RUN HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=/tmp/import-check \\\n'
-    '    python -c "import chatterbox.mtl_tts" && rm -rf /tmp/import-check\n'
+    '    python -c "import chatterbox.mtl_tts, perth; assert perth.PerthImplicitWatermarker is not None, '
+    "'perth has no watermarker: pkg_resources missing'\" && rm -rf /tmp/import-check\n"
 )
 
 

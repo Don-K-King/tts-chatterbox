@@ -12,7 +12,7 @@
     {"path": "/app/assets/default-voices", "min_count": 2},
     {"path": "/app/main.py", "sha256": "3cdcf36b12d82c98868fa7896b77a18191aee3df2d255ca55372fbc5da1f2d7a"},
     {"path": "/app/voice-sample.mp3", "sha256": "ea938f1f47acd2bd53af1e5b87ed5c9d5d66a65e1e45ab2cbe6422ba869394e1"},
-    {"path": "/tmp/requirements-build.txt", "sha256": "f9a886495f830b8e7b38ad7b93a7d2bdd5afe5a2adce0b7a12e0ef4dd5bf689e"},
+    {"path": "/tmp/requirements-build.txt", "sha256": "c457ec38a9005578f952bac47d67c1acf74e40a110d3d4b1e02398cf836f5b0d"},
     {"path": "/tmp/chatterbox-upstream.txt", "sha256": "190ed1648b99e168b1a23aa5abc925e2b0c37fd268ad215b53e4a7d206766467"}
   ]
 }

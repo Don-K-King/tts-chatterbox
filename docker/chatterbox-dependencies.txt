@@ -6,6 +6,10 @@ s3tokenizer
 transformers==5.2.0
 diffusers==0.29.0
 resemble-perth
+# resemble-perth 1.0.1 imports pkg_resources without declaring setuptools, and
+# setuptools 82 dropped that module: perth then swallows the ImportError, leaves
+# PerthImplicitWatermarker None, and loading the model fails at service start.
+setuptools<82
 conformer==0.3.2
 safetensors==0.5.3
 spacy-pkuseg==1.0.1

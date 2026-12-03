@@ -333,6 +333,21 @@ def test_every_package_of_a_lock_is_pinned_with_its_hashes(lock):
     _pins(lock)
 
 
+@pytest.mark.parametrize("lock", sorted(LOCKS))
+def test_every_lock_keeps_a_setuptools_that_still_ships_pkg_resources(lock):
+    """resemble-perth 1.0.1 imports pkg_resources and swallows the ImportError:
+    with setuptools 82 or later PerthImplicitWatermarker is None and the model
+    load ends in "'NoneType' object is not callable" at service start."""
+    versions = [Version(version) for version, _marker, _hashes in _pins(lock)["setuptools"]]
+    assert versions and all(version < Version("82") for version in versions), versions
+
+
+@pytest.mark.parametrize("dockerfile", sorted(image[0] for image in WHEELHOUSE_IMAGES.values()))
+def test_the_build_stops_when_perth_has_no_watermarker(dockerfile):
+    """pip check and the bare import of the model module both pass without it."""
+    assert "assert perth.PerthImplicitWatermarker is not None" in (REPO / dockerfile).read_text(encoding="utf-8")
+
+
 # The GPU lock's extras are read from wheels only the store's GPU wheelhouse
 # holds (the gate venv carries the CPU lock); a CI runner has no store.
 STORE_READ_LOCKS = {"docker/requirements-gpu.txt"}

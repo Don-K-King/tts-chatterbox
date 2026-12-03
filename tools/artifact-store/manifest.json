@@ -3565,10 +3565,10 @@
           "size": 15552
         },
         {
-          "path": "setuptools-84.2.1-py3-none-any.whl",
-          "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl",
-          "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
-          "size": 876263
+          "path": "setuptools-81.0.0-py3-none-any.whl",
+          "url": "https://files.pythonhosted.org/packages/e1/e3/c164c88b2e5ce7b24d667b9bd83589cf4f3520d97cad01534cd3c4f55fdb/setuptools-81.0.0-py3-none-any.whl",
+          "sha256": "fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6",
+          "size": 1062021
         },
         {
           "path": "shellingham-1.5.4-py2.py3-none-any.whl",
@@ -4407,10 +4407,10 @@
           "size": 15552
         },
         {
-          "path": "setuptools-84.2.1-py3-none-any.whl",
-          "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl",
-          "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
-          "size": 876263
+          "path": "setuptools-81.0.0-py3-none-any.whl",
+          "url": "https://files.pythonhosted.org/packages/e1/e3/c164c88b2e5ce7b24d667b9bd83589cf4f3520d97cad01534cd3c4f55fdb/setuptools-81.0.0-py3-none-any.whl",
+          "sha256": "fdd925d5c5d9f62e4b74b30d6dd7828ce236fd6ed998a08d81de62ce5a6310d6",
+          "size": 1062021
         },
         {
           "path": "shellingham-1.5.4-py2.py3-none-any.whl",
