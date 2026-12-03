@@ -77,22 +77,24 @@ store: it installs the same hash locks from the package indexes, deselects the t
 
 ### Runaway speech
 
-The speech model sometimes misses the end of a text. It then drops words or invents syllables and
-goes on, mostly silent, until its limit of 1000 speech tokens (40 s of audio). The same text is
-usually fine in another attempt. `app/core/runaway_guard.py` guards the generations of every route -
-plain, streamed, long text - and the warm-up:
+The speech model sometimes misses the end of a text. It then drops words and repeats one speech token,
+silence or a held noise, until its limit of 1000 speech tokens (40 s of audio); more rarely it goes on
+with invented syllables. The same text is usually fine in another attempt. `app/core/runaway_guard.py`
+guards the generations of every route - plain, streamed, long text - and the warm-up:
 
 | Step | Behaviour |
 |---|---|
-| Budget | Each attempt may take 4 s plus 1.3 times the normal duration of its text (letters at the pace of the language; digits, spelled words like `USB` and kanji at their own). The slowest normal clip of the measurement took 73 % of that. Never more than the model's limit, which is the budget of long chunks: from about 200 letters in a language without a measured pace, 264 in Hebrew, fewer with digits |
-| New attempt | An attempt that reaches its budget without an end is thrown away and generated again, at most `RUNAWAY_SPEECH_RETRIES` times (default 2). So is one that ended by itself but is longer than 2.5 s plus 1.3 times the normal duration |
-| Last attempt | May run to the model's full limit, so speech that really is this slow is never cut off |
-| No attempt ended by itself | The shortest one is returned, never an error |
-| Conversation cache | Keeps no doubted runaway - no attempt ended by itself, or only the last one after its budget: asking again is a new attempt |
+| An attempt ends early | As soon as it sampled the same token 75 times in a row (3 s; the longest pause measured in normal speech is 2.5 s), and at its budget: 4 s plus 1.3 times the normal duration of its text (letters at the pace of the language; digits, spelled words like `USB` and kanji at their own). The slowest normal clip of the measurements took 76 % of that |
+| New attempt | An attempt that ended early is thrown away and generated again, at most `RUNAWAY_SPEECH_RETRIES` times (default 3). So is one that ended by itself but is longer than 2.5 s plus 1.3 times the normal duration |
+| Temperature | The first attempt uses the requested one, every further attempt at least 0.6: at 0.3 the Hebrew texts that freeze most froze in 43 % of the attempts, at 0.6 in 1 % |
+| Limit of all attempts | Together they get the 1000 tokens a single runaway took without the guard. No attempt starts that could not finish the text with what is left. While none ended by itself, one of them may use all that is left, so a voice that needs twice the budget is never cut off |
+| No attempt ended by itself | The one that got furthest into the text is returned without its repetitions, never an error |
+| Conversation cache | Keeps no doubted runaway - no attempt ended by itself, or none within its budget: asking again is a new attempt |
 | The client hangs up | The running attempt ends, then no further attempt and no further chunk, on plain and streaming routes |
-| Not guarded | A chunk whose normal duration alone fills the model's limit of 40 s, such as 280 characters of Japanese with many kanji: every attempt would reach the limit. It gets one attempt, as without the guard |
+| Long chunks | After a failed first attempt the 1000 tokens hold one complete further attempt, and none when the first one rambled on without freezing. Where the normal duration alone fills the limit, such as 280 characters of Japanese with many kanji, reaching it is accepted; only a frozen attempt is repeated |
 | Seen from outside | The answer header `X-Speech-Regenerations` (complete answers, not streams; `0` = no new attempt) and one warning in the log per intervention, without the text. `/metrics` counts one synthesis with the seconds of all its attempts |
-| Cost | A normal clip costs nothing. At the measured 50 tokens per second, the worst case with two new attempts is about 25 s for a short sentence, 55 s for 230 Hebrew letters and 60 s for a chunk whose budget is the model's limit (three clips of 40 s; one took 19 to 22 s), against 20 s without the guard. A client timeout of 60 s can end just before the answer: allow more, or set `RUNAWAY_SPEECH_RETRIES=1` (40 s) |
+| Cost | A normal clip costs nothing. The worst case per chunk is the time of 1000 tokens, about 20 s at the measured 50 tokens per second, the same as without the guard |
+| Hebrew | Runs away most because it is spoken without vowel signs: upstream adds them only with the package `dicta_onnx`, which the images do not contain (the log says "dicta_onnx not available"). Nine difficult texts, six clips each: the first attempt failed in 19 of 54 without the signs and in 0 of 54 with them in the text |
 | Off | `RUNAWAY_SPEECH_RETRIES=0` |
 
 How often a running service runs away is measured with
@@ -707,7 +709,7 @@ Key environment variables (see the example files for full list):
 | `EXAGGERATION`           | `0.5`                | Emotion intensity (0.25-2.0)   |
 | `CFG_WEIGHT`             | `0.5`                | Pace control (0.0-1.0)         |
 | `TEMPERATURE`            | `0.8`                | Sampling randomness (0.05-5.0) |
-| `RUNAWAY_SPEECH_RETRIES` | `2`                  | How often speech that runs on after its text is generated again; `0` switches the guard off (see "Runaway speech") |
+| `RUNAWAY_SPEECH_RETRIES` | `3`                  | How often speech that runs on after its text is generated again; `0` switches the guard off (see "Runaway speech") |
 | `VOICE_SAMPLE_PATH`      | `./voice-sample.mp3` | Voice sample for cloning       |
 | `DEVICE`                 | `auto`               | Device (auto/cuda/mps/cpu)     |
 | `TTS_DEBUG_HTTP`         | `false`              | Log detailed downstream TTS error diagnostics (redacted request/response, optional voice snapshot on errors) |

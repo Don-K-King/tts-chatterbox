@@ -22,7 +22,7 @@ services:
       # Text Processing
       - MAX_CHUNK_LENGTH=${MAX_CHUNK_LENGTH:-280}
       - MAX_TOTAL_LENGTH=${MAX_TOTAL_LENGTH:-3000}
-      - RUNAWAY_SPEECH_RETRIES=${RUNAWAY_SPEECH_RETRIES:-2}
+      - RUNAWAY_SPEECH_RETRIES=${RUNAWAY_SPEECH_RETRIES:-3}
 
       # Long Text TTS Settings
       - LONG_TEXT_DATA_DIR=${LONG_TEXT_DATA_DIR:-/data/long_text_jobs}

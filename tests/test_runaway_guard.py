@@ -11,6 +11,7 @@ import asyncio
 import http.client
 import importlib
 import importlib.util
+import itertools
 import json
 import logging
 import os
@@ -55,15 +56,13 @@ TEXTS = {
     for entry in entries
 }
 
-
-STOP = 6562
+START, STOP = 6561, 6562
 FULL_LIMIT = 1000
 TEXT = "כן, אני מבין."
 BUDGET = round(guard.budget_seconds(TEXT, "he") * guard.TOKENS_PER_SECOND)
 NORMAL = 60
 # Between the two bounds: ended by itself, but doubtful.
 DOUBTFUL = BUDGET - 10
-RUNS_ON = None
 
 
 @pytest.fixture(autouse=True)
@@ -72,35 +71,87 @@ def check_api_health():
     yield
 
 
-class Tokens:
-    """As much of a (1, n) token tensor as the guard reads."""
+# A plan is what one attempt samples, token by token.
 
-    def __init__(self, length: int, last: int) -> None:
-        self.shape = (1, length)
-        self.last = last
+
+def _changing():
+    return itertools.cycle(range(100, 200))
+
+
+def ends(length):
+    """Ends by itself after this many tokens, the end token included."""
+    return [*itertools.islice(_changing(), length - 1), STOP]
+
+
+def pauses(after, pause, length):
+    """Ends by itself after this many tokens, with one long pause on the way."""
+    return [*itertools.islice(_changing(), after), *[4137] * pause, *ends(length - after - pause)]
+
+
+def freezes(after):
+    """Speech of this length, then one token without an end."""
+    return [*itertools.islice(_changing(), after), *[4137] * FULL_LIMIT]
+
+
+RUNS_ON = list(itertools.islice(_changing(), FULL_LIMIT))
+
+
+def frozen_length(after):
+    """The tokens a frozen attempt costs, and those it gives away when nothing is better."""
+    return after + guard.FROZEN_TOKENS, after + 1 + guard.KEPT_REPETITIONS
+
+
+class Tokens:
+    """As much of a (1, n) token tensor as the guard uses."""
+
+    def __init__(self, values) -> None:
+        self.values = list(values)
+        self.shape = (1, len(self.values))
 
     def __getitem__(self, index):
+        if isinstance(index[1], slice):
+            return Tokens(self.values[index[1]])
         assert index == (0, -1)
-        return self.last
+        return self.values[-1]
+
+    def new_tensor(self, rows):
+        (row,) = rows
+        return Tokens(row)
 
 
 class FakeT3:
-    """Per attempt the steps after which the end token comes; RUNS_ON: never."""
+    """inference() embeds its start token and every sampled one, as upstream's loop does.
 
-    def __init__(self, steps, before_attempt=lambda: None) -> None:
-        self.hp = SimpleNamespace(stop_speech_token=STOP)
-        self.steps = list(steps)
+    Per attempt one plan; a number is a normal end after so many tokens."""
+
+    def __init__(self, plans, before_attempt=lambda: None) -> None:
+        self.hp = SimpleNamespace(start_speech_token=START, stop_speech_token=STOP)
+        self.plans = list(plans)
         self.limits = []
+        self.temperatures = []
+        self.lengths = []
         self.before_attempt = before_attempt
 
-    def inference(self, *, max_new_tokens, **kwargs):
-        assert set(kwargs) == {"temperature"}, "the guard changes nothing but the limit"
+    def speech_emb(self, tokens):
+        return tokens
+
+    def inference(self, *, max_new_tokens, temperature):
+        self.patched_model = "what upstream stores on self"
         self.before_attempt()
         self.limits.append(max_new_tokens)
-        steps = self.steps.pop(0)
-        if steps is RUNS_ON or steps > max_new_tokens:
-            return Tokens(max_new_tokens, last=17)
-        return Tokens(steps, last=STOP)
+        self.temperatures.append(temperature)
+        plan = self.plans.pop(0)
+        plan = ends(plan) if isinstance(plan, int) else plan
+        self.speech_emb(Tokens([START]))
+        sampled = []
+        self.lengths.append(0)
+        for token in itertools.islice(plan, max_new_tokens):
+            sampled.append(token)
+            self.lengths[-1] += 1
+            if token == STOP:
+                break
+            self.speech_emb(Tokens([token]))
+        return Tokens(sampled)
 
 
 class FakeModel:
@@ -109,8 +160,8 @@ class FakeModel:
     sr = 24000
     device = "cuda"
 
-    def __init__(self, *steps, **kwargs) -> None:
-        self.t3 = FakeT3(steps, **kwargs)
+    def __init__(self, *plans, **kwargs) -> None:
+        self.t3 = FakeT3(plans, **kwargs)
         self.vocoded = []
 
     def generate(self, *, text, language_id=None, temperature=0.3, audio_prompt_path=None, **_kwargs):
@@ -122,18 +173,28 @@ class FakeModel:
 
 
 @pytest.fixture(autouse=True)
-def two_retries(monkeypatch):
-    monkeypatch.setattr(Config, "RUNAWAY_SPEECH_RETRIES", 2)
+def three_retries(monkeypatch):
+    monkeypatch.setattr(Config, "RUNAWAY_SPEECH_RETRIES", 3)
 
 
-def speak(model, text=TEXT, language="he", report=None):
+def speak(model, text=TEXT, language="he", report=None, **kwargs):
     """One generation through the scheduler; returns the tokens that reached the vocoder."""
-    asyncio.run(scheduler.run_model_generate(model, report=report, text=text, language_id=language))
+    asyncio.run(scheduler.run_model_generate(model, report=report, text=text, language_id=language, **kwargs))
     (tokens,) = model.vocoded
     return tokens
 
 
 # --- the attempts ---------------------------------------------------------------
+
+
+def test_the_shipped_setting_is_three_new_attempts():
+    """What the cases below use; the fixture would hide another default."""
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", "from app.config import Config; print(Config.RUNAWAY_SPEECH_RETRIES)"],
+        cwd=REPO, env={k: v for k, v in os.environ.items() if k != "RUNAWAY_SPEECH_RETRIES"},
+        capture_output=True, text=True, check=True, timeout=120,
+    )  # fmt: skip
+    assert done.stdout.splitlines()[-1] == "3"
 
 
 def test_normal_speech_takes_one_attempt():
@@ -143,29 +204,96 @@ def test_normal_speech_takes_one_attempt():
     assert report == guard.SpeechReport(regenerations=0, unresolved=0)
 
 
-@pytest.mark.parametrize("runaways", [1, 2])
+@pytest.mark.parametrize("runaways", [1, 2, 3])
 def test_a_runaway_is_stopped_at_its_budget_and_spoken_again(runaways):
     model, report = FakeModel(*[RUNS_ON] * runaways, NORMAL), guard.SpeechReport()
     assert speak(model, report=report) == NORMAL
-    assert model.t3.limits == [BUDGET, BUDGET, FULL_LIMIT][: runaways + 1]
+    assert model.t3.limits == [BUDGET, BUDGET, BUDGET, FULL_LIMIT - 3 * BUDGET][: runaways + 1]
     assert report == guard.SpeechReport(regenerations=runaways, unresolved=0)
 
 
-def test_speech_that_is_really_this_long_is_not_cut():
-    """A voice far slower than the formula assumes: the last attempt runs to its own end.
+@pytest.mark.parametrize("after", [0, 20, BUDGET - guard.FROZEN_TOKENS - 1])
+def test_a_frozen_attempt_is_stopped_before_its_budget(after):
+    """One token over and over - silence or a held noise - never finds back to the text."""
+    model, report = FakeModel(freezes(after), NORMAL), guard.SpeechReport()
+    assert speak(model, report=report) == NORMAL
+    assert model.t3.lengths == [after + guard.FROZEN_TOKENS, NORMAL]
+    assert report == guard.SpeechReport(regenerations=1, unresolved=0)
 
-    The guard cannot tell it from a runaway that ends late, so it stays in doubt."""
-    slow = 900
-    model, report = FakeModel(slow, slow, slow), guard.SpeechReport()
-    assert speak(model, report=report) == slow
-    assert report == guard.SpeechReport(regenerations=2, unresolved=1)
+
+def test_a_long_text_that_freezes_is_stopped_after_the_freeze():
+    """Its budget alone would let it run for 30 s."""
+    language, text = TEXTS["he-long-2"]
+    model, report = FakeModel(freezes(200), 420), guard.SpeechReport()
+    assert speak(model, text, language, report) == 420
+    assert model.t3.lengths == [200 + guard.FROZEN_TOKENS, 420]
 
 
-def test_without_any_end_the_shortest_attempt_is_returned():
-    model, report = FakeModel(RUNS_ON, RUNS_ON, RUNS_ON), guard.SpeechReport()
+def test_a_pause_between_two_sentences_is_not_a_freeze():
+    """Normal Italian clips pause for up to 2.5 s (63 tokens) and then finish their text."""
+    assert guard.FROZEN_TOKENS > 1.15 * 63
+    language, text = TEXTS["it-long-1"]
+    model, report = FakeModel(pauses(after=180, pause=guard.FROZEN_TOKENS - 1, length=390)), guard.SpeechReport()
+    assert speak(model, text, language, report) == 390
+    assert report == guard.SpeechReport()
+
+
+@pytest.mark.parametrize(("requested", "again"), [(0.3, 0.6), (0.6, 0.6), (0.8, 0.8)])
+def test_a_new_attempt_is_sampled_warmer_the_first_one_as_requested(requested, again):
+    model = FakeModel(freezes(10), RUNS_ON, DOUBTFUL, NORMAL)
+    assert speak(model, temperature=requested) == NORMAL
+    assert model.t3.temperatures == [requested, again, again, again]
+
+
+@pytest.mark.parametrize("text_id", ["he-01", "he-09", "he-36", "he-long-2", "ja-11", "fr-long-1", "he-dates-1"])
+def test_all_attempts_together_never_take_longer_than_one_runaway(text_id):
+    """The wait of a client grows with the tokens: 1000 of them were the worst case without the guard."""
+    language, text = TEXTS[text_id]
+    for plans in itertools.product([RUNS_ON, freezes(0), freezes(100), freezes(300), 700], repeat=4):
+        model, report = FakeModel(*plans), guard.SpeechReport()
+        speak(model, text, language, report)
+        assert sum(model.t3.lengths) <= FULL_LIMIT
+        assert report.regenerations == len(model.t3.lengths) - 1
+
+
+def test_no_attempt_starts_that_could_not_finish_the_text():
+    language, text = TEXTS["he-long-2"]
+    expected = guard.expected_seconds(text, language) * guard.TOKENS_PER_SECOND
+    for first, attempts in ((FULL_LIMIT - expected - 1, 2), (FULL_LIMIT - expected + 1, 1)):
+        model = FakeModel(freezes(round(first) - guard.FROZEN_TOKENS), RUNS_ON)
+        speak(model, text, language)
+        assert len(model.t3.limits) == attempts
+
+
+@pytest.mark.parametrize("text_id", sorted(TEXTS))
+def test_speech_that_is_really_slow_is_not_cut(text_id):
+    """A voice that takes twice the budget of its text, which is itself twice the normal time."""
+    language, text = TEXTS[text_id]
+    budget = round(guard.budget_seconds(text, language) * guard.TOKENS_PER_SECOND)
+    slow = min(2 * budget, FULL_LIMIT)
+    model, report = FakeModel(slow, slow, slow, slow), guard.SpeechReport()
+    assert speak(model, text, language, report) == slow
+    # The guard cannot tell it from a runaway that ends late, so it stays in doubt.
+    assert report.unresolved == (slow > budget)
+
+
+def test_without_any_end_the_attempt_that_got_furthest_is_returned():
+    cost, given = frozen_length(40)
+    model, report = FakeModel(freezes(5), freezes(40), freezes(0), freezes(20)), guard.SpeechReport()
+    assert speak(model, report=report) == given < cost
+    assert report == guard.SpeechReport(regenerations=3, unresolved=1)
+
+
+def test_rambling_beyond_the_budget_is_not_getting_further():
+    model, report = FakeModel(RUNS_ON, freezes(40), RUNS_ON, RUNS_ON), guard.SpeechReport()
     assert speak(model, report=report) == BUDGET
-    assert model.t3.limits == [BUDGET, BUDGET, FULL_LIMIT]
-    assert report == guard.SpeechReport(regenerations=2, unresolved=1)
+    assert model.t3.lengths[-1] > BUDGET
+    assert report == guard.SpeechReport(regenerations=3, unresolved=1)
+
+
+def test_an_attempt_that_is_silent_from_the_start_still_gives_audio():
+    model = FakeModel(*[freezes(0)] * 4)
+    assert speak(model) == 1 + guard.KEPT_REPETITIONS
 
 
 def test_a_doubtful_clip_that_ended_by_itself_is_tried_again():
@@ -175,16 +303,16 @@ def test_a_doubtful_clip_that_ended_by_itself_is_tried_again():
 
 
 def test_a_doubtful_clip_is_better_than_one_without_an_end():
-    """It ended by itself, so no later attempt needs upstream's full limit."""
-    model, report = FakeModel(DOUBTFUL, RUNS_ON, DOUBTFUL - 5), guard.SpeechReport()
+    """It ended by itself, so no later attempt needs more than the budget."""
+    model, report = FakeModel(DOUBTFUL, RUNS_ON, freezes(30), DOUBTFUL - 5), guard.SpeechReport()
     assert speak(model, report=report) == DOUBTFUL - 5
-    assert model.t3.limits == [BUDGET] * 3
-    assert report == guard.SpeechReport(regenerations=2, unresolved=0)
+    assert model.t3.limits == [BUDGET] * 4
+    assert report == guard.SpeechReport(regenerations=3, unresolved=0)
 
 
 def test_the_guard_can_be_switched_off(monkeypatch):
     monkeypatch.setattr(Config, "RUNAWAY_SPEECH_RETRIES", 0)
-    model = FakeModel(RUNS_ON)
+    model = FakeModel(freezes(20))
     assert speak(model) == FULL_LIMIT
     assert model.t3.limits == [FULL_LIMIT]
 
@@ -193,7 +321,15 @@ def test_the_number_of_attempts_follows_the_setting(monkeypatch):
     monkeypatch.setattr(Config, "RUNAWAY_SPEECH_RETRIES", 1)
     model = FakeModel(RUNS_ON, RUNS_ON)
     assert speak(model) == BUDGET
-    assert model.t3.limits == [BUDGET, FULL_LIMIT]
+    assert model.t3.limits == [BUDGET, FULL_LIMIT - BUDGET]
+
+
+def test_more_attempts_than_the_limit_holds_end_with_it(monkeypatch):
+    monkeypatch.setattr(Config, "RUNAWAY_SPEECH_RETRIES", 100)
+    for text in (TEXT, "..."):
+        model = FakeModel(*[freezes(0)] * 101)
+        speak(model, text)
+        assert FULL_LIMIT - 2 * guard.FROZEN_TOKENS <= sum(model.t3.lengths) <= FULL_LIMIT
 
 
 def test_a_negative_setting_stops_the_service(monkeypatch):
@@ -202,49 +338,40 @@ def test_a_negative_setting_stops_the_service(monkeypatch):
         Config.validate()
 
 
-# Chunks near the 280-character limit whose budget alone would exceed the model's limit.
-LONG_CHUNKS = {
-    "he": (
-        "ביום 24.11.2026 בשעה 17:45 הגעתי לחנות ברחוב הרצל 112, ובשעה 18:20 דיברתי עם הפקיד. "
-        "ביום 25.11.2026 בשעה 08:15 חזרתי הביתה, ובשעה 09:30 התקשרתי לאחי. אחר כך נסענו יחד לעבודה."
-    ),
-}
-
-
-@pytest.mark.parametrize("language", LONG_CHUNKS)
-def test_a_chunk_whose_budget_exceeds_the_full_limit_is_guarded_by_that_limit(language):
-    text = LONG_CHUNKS[language]
+def test_a_long_chunk_with_dates_is_guarded_though_its_budget_exceeds_the_full_limit():
+    language, text = TEXTS["he-dates-1"]
     assert len(text) <= Config.MAX_CHUNK_LENGTH
     assert guard.budget_seconds(text, language) * guard.TOKENS_PER_SECOND > FULL_LIMIT
-
-    model, report = FakeModel(RUNS_ON, 500), guard.SpeechReport()
-    assert speak(model, text, language, report) == 500
-    assert model.t3.limits == [FULL_LIMIT] * 2
+    model, report = FakeModel(freezes(150), 690), guard.SpeechReport()
+    assert speak(model, text, language, report) == 690
     assert report == guard.SpeechReport(regenerations=1, unresolved=0)
 
-    model, report = FakeModel(RUNS_ON, RUNS_ON, RUNS_ON), guard.SpeechReport()
+    model, report = FakeModel(RUNS_ON), guard.SpeechReport()
     assert speak(model, text, language, report) == FULL_LIMIT
-    assert model.t3.limits == [FULL_LIMIT] * 3
-    assert report == guard.SpeechReport(regenerations=2, unresolved=1)
+    assert report == guard.SpeechReport(regenerations=0, unresolved=1)
 
 
-def test_a_text_that_normally_fills_the_full_limit_gets_one_attempt():
-    """Reaching the limit is no sign of a runaway there, and every attempt would reach it."""
+def test_a_text_that_normally_fills_the_full_limit_may_reach_it():
+    """Reaching the limit is no sign of a runaway there. Freezing is one at any length."""
     seconds_at_the_limit = FULL_LIMIT / guard.TOKENS_PER_SECOND
     letters = round(seconds_at_the_limit / guard.SECONDS_PER_LETTER["he"])
-    for count, attempts in ((letters - 1, 3), (letters + 1, 1)):
-        model, report = FakeModel(RUNS_ON, RUNS_ON, RUNS_ON), guard.SpeechReport()
+    for count, unresolved in ((letters - 1, 1), (letters + 1, 0)):
+        model, report = FakeModel(RUNS_ON), guard.SpeechReport()
         assert speak(model, text="א" * count, report=report) == FULL_LIMIT
-        assert model.t3.limits == [FULL_LIMIT] * attempts
-        assert report.regenerations == attempts - 1
+        assert report == guard.SpeechReport(regenerations=0, unresolved=unresolved)
+
+    model, report = FakeModel(freezes(100), RUNS_ON), guard.SpeechReport()
+    assert speak(model, text="א" * (letters + 1), report=report) == FULL_LIMIT - 100 - guard.FROZEN_TOKENS
+    assert report == guard.SpeechReport(regenerations=1, unresolved=1)
 
 
 def test_the_shared_model_stays_untouched():
-    model = FakeModel(RUNS_ON, NORMAL)
+    model = FakeModel(RUNS_ON, freezes(5), NORMAL)
     model.conds = "built-in voice"
     original = model.t3
     asyncio.run(scheduler.run_model_generate(model, text=TEXT, language_id="he", audio_prompt_path="voice.wav"))
-    assert model.t3 is original and "inference" not in vars(original)
+    assert model.t3 is original
+    assert not {"inference", "speech_emb", "patched_model"} & set(vars(original))
     assert model.conds == "built-in voice"
 
 
@@ -252,23 +379,23 @@ def test_every_intervention_logs_one_line_without_the_text(caplog):
     with caplog.at_level(logging.INFO, logger=guard.logger.name):
         speak(FakeModel(NORMAL))
         assert caplog.messages == []
-        speak(FakeModel(RUNS_ON, DOUBTFUL, RUNS_ON))
-        speak(FakeModel(RUNS_ON, RUNS_ON, RUNS_ON))
-        speak(FakeModel(RUNS_ON, RUNS_ON, 750))
-    seconds = f"{BUDGET / 25:.1f}"
-    doubtful = f"{DOUBTFUL / 25:.1f}"
+        speak(FakeModel(RUNS_ON, DOUBTFUL, freezes(5), RUNS_ON))
+        speak(FakeModel(*[freezes(5)] * 4))
+        speak(FakeModel(freezes(5), freezes(5), freezes(5), 600))
     again = f"Runaway speech, generating again: language=he characters={len(TEXT)}"
     keeping = f"Runaway speech, keeping the best attempt: language=he characters={len(TEXT)}"
+    cost, given = (f"{length / 25:.1f}" for length in frozen_length(5))
+    doubtful = f"{DOUBTFUL / 25:.1f}"
+    frozen = [f"{again} attempt={number}/4 seconds={cost} reason=frozen" for number in (1, 2, 3)]
     assert caplog.messages == [
-        f"{again} attempt=1/3 seconds={seconds} reason=no end",
-        f"{again} attempt=2/3 seconds={doubtful} reason=unusually long",
-        f"{keeping} attempts=3 seconds={doubtful} reason=unusually long",
-        f"{again} attempt=1/3 seconds={seconds} reason=no end",
-        f"{again} attempt=2/3 seconds={seconds} reason=no end",
-        f"{keeping} attempts=3 seconds={seconds} reason=no end",
-        f"{again} attempt=1/3 seconds={seconds} reason=no end",
-        f"{again} attempt=2/3 seconds={seconds} reason=no end",
-        f"{keeping} attempts=3 seconds=30.0 reason=unusually long",
+        f"{again} attempt=1/4 seconds={BUDGET / 25:.1f} reason=no end",
+        f"{again} attempt=2/4 seconds={doubtful} reason=unusually long",
+        f"{again} attempt=3/4 seconds={cost} reason=frozen",
+        f"{keeping} attempts=4 seconds={doubtful} reason=unusually long",
+        *frozen,
+        f"{keeping} attempts=4 seconds={given} reason=no end",
+        *frozen,
+        f"{keeping} attempts=4 seconds=24.0 reason=unusually long",
     ]
     assert {record.levelno for record in caplog.records} == {logging.WARNING}
 
@@ -375,7 +502,7 @@ def test_a_cancelled_caller_gets_no_further_attempt():
         running.set()
         assert release.wait(10)
 
-    model = FakeModel(RUNS_ON, RUNS_ON, RUNS_ON, before_attempt=before_attempt)
+    model = FakeModel(RUNS_ON, RUNS_ON, before_attempt=before_attempt)
 
     async def scenario():
         task = asyncio.create_task(scheduler.run_model_generate(model, text=TEXT, language_id="he"))
@@ -402,53 +529,65 @@ def test_an_error_of_the_model_reaches_the_caller_and_frees_the_slot():
 
 
 class ParallelT3:
-    """Runs away until every text was tried once, so all calls overlap in their attempts."""
+    """Freezes until every text was tried once, so all calls overlap in their attempts, token by token."""
 
     def __init__(self, calls: int) -> None:
-        self.hp = SimpleNamespace(stop_speech_token=STOP)
+        self.hp = SimpleNamespace(start_speech_token=START, stop_speech_token=STOP)
         self.barrier = threading.Barrier(calls, timeout=10)
-        self.limits = {}
-        self.lock = threading.Lock()
+        self.sampled = {}
+        self.embedded = {}
 
-    def inference(self, *, max_new_tokens, text):
-        self.barrier.wait()
-        with self.lock:
-            limits = self.limits.setdefault(text, [])
-            limits.append(max_new_tokens)
-        return Tokens(max_new_tokens, last=17) if len(limits) == 1 else Tokens(30, last=STOP)
+    def speech_emb(self, tokens):
+        self.embedded.setdefault(threading.get_ident(), []).append(tokens[0, -1])
+
+    def inference(self, *, max_new_tokens, temperature, text):
+        attempts = self.sampled.setdefault(text, [])
+        # Every text repeats a token of its own.
+        attempts.append([1000 + len(text)] * max_new_tokens if not attempts else ends(len(text)))
+        self.speech_emb(Tokens([START]))
+        for token in attempts[-1]:
+            self.barrier.wait()
+            if token != STOP:
+                self.speech_emb(Tokens([token]))
+        return Tokens(attempts[-1])
 
 
 def test_guarded_calls_on_one_model_do_not_see_each_other():
     """Without the scheduler's single slot: the guard itself shares nothing between calls."""
-    texts = [TEXTS[text_id][1] for text_id in ("he-01", "he-18", "he-37", "he-long-1")]
+    text = TEXTS["he-long-1"][1]
+    # Equally long, so that the attempts of all threads run side by side to their end.
+    texts = [chr(0x5D0 + number) + text[1:80] for number in range(4)]
 
     class Model:
         def __init__(self):
             self.t3 = ParallelT3(len(texts))
 
         def generate(self, *, text, language_id):
-            return self.t3.inference(max_new_tokens=FULL_LIMIT, text=text)
+            return self.t3.inference(max_new_tokens=FULL_LIMIT, temperature=0.3, text=text)
 
     model = Model()
     reports = [guard.SpeechReport() for _ in texts]
-    threads = [
-        threading.Thread(
-            target=guard.RunawayGuard(2, report).generate, args=(model, {"text": text, "language_id": "he"})
-        )
-        for text, report in zip(texts, reports)
-    ]
+    results = {}
+
+    def call(text, report):
+        results[text] = guard.RunawayGuard(2, report).generate(model, {"text": text, "language_id": "he"})
+
+    threads = [threading.Thread(target=call, args=arguments) for arguments in zip(texts, reports)]
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(20)
-    budgets = {text: round(guard.budget_seconds(text, "he") * guard.TOKENS_PER_SECOND) for text in texts}
-    assert len(set(budgets.values())) == len(texts)
-    assert model.t3.limits == {text: [budget, budget] for text, budget in budgets.items()}
+        thread.join(30)
+    assert {text: result.values for text, result in results.items()} == dict.fromkeys(texts, ends(80))
+    assert {text: len(attempts) for text, attempts in model.t3.sampled.items()} == dict.fromkeys(texts, 2)
+    # The shared model embedded only what a thread sampled: its frozen token up to the limit, then its speech.
+    assert list(model.t3.embedded.values()) == [
+        [START, *[1080] * (guard.FROZEN_TOKENS - 1), START, *ends(80)[:-1]]
+    ] * len(texts)
     assert reports == [guard.SpeechReport(regenerations=1)] * len(texts)
 
 
 def test_concurrent_requests_keep_their_own_reports():
-    models = [FakeModel(NORMAL), FakeModel(RUNS_ON, NORMAL), FakeModel(RUNS_ON, RUNS_ON, RUNS_ON)]
+    models = [FakeModel(NORMAL), FakeModel(freezes(9), NORMAL), FakeModel(*[RUNS_ON] * 4)]
     reports = [guard.SpeechReport() for _ in models]
 
     async def scenario():
@@ -460,7 +599,7 @@ def test_concurrent_requests_keep_their_own_reports():
         )
 
     asyncio.run(scenario())
-    assert [(report.regenerations, report.unresolved) for report in reports] == [(0, 0), (1, 0), (2, 1)]
+    assert [(report.regenerations, report.unresolved) for report in reports] == [(0, 0), (1, 0), (3, 1)]
     assert [model.vocoded for model in models] == [[NORMAL], [NORMAL], [BUDGET]]
 
 
@@ -524,11 +663,11 @@ def test_the_regenerations_of_all_chunks_are_added_up(speak_over_http, monkeypat
     assert model.vocoded == [NORMAL, NORMAL]
 
 
-@pytest.mark.parametrize("last", [RUNS_ON, 750], ids=["no end", "ended after 30 s"])
+@pytest.mark.parametrize("last", [RUNS_ON, 600], ids=["no end", "ended after 24 s"])
 def test_a_doubted_runaway_is_not_kept_for_the_conversation(speak_over_http, last):
     """Asking again must be a new attempt, not the same broken clip from the cache."""
-    answer, _model = speak_over_http(RUNS_ON, RUNS_ON, last)
-    assert answer.headers[bench.REGENERATIONS_HEADER] == "2"
+    answer, _model = speak_over_http(RUNS_ON, RUNS_ON, RUNS_ON, last)
+    assert answer.headers[bench.REGENERATIONS_HEADER] == "3"
     answer, model = speak_over_http(NORMAL)
     assert model.vocoded == [NORMAL], "the second answer came from the cache"
     cached, model = speak_over_http()
@@ -537,8 +676,8 @@ def test_a_doubted_runaway_is_not_kept_for_the_conversation(speak_over_http, las
 
 
 def test_speech_that_is_only_a_little_slow_is_kept_for_the_conversation(speak_over_http):
-    """Ended by itself within its budget three times: a slow voice, not a runaway."""
-    answer, _model = speak_over_http(DOUBTFUL, DOUBTFUL, DOUBTFUL)
+    """Ended by itself within its budget every time: a slow voice, not a runaway."""
+    answer, _model = speak_over_http(*[DOUBTFUL] * 4)
     cached, model = speak_over_http()
     assert (cached.content, model.t3.limits) == (answer.content, [])
 
@@ -585,7 +724,7 @@ def test_a_plain_request_is_given_up_with_its_client(
         running.set()
         assert release.wait(30)
 
-    model = load_model(RUNS_ON, NORMAL, NORMAL, before_attempt=before_attempt)
+    model = load_model(freezes(100), NORMAL, NORMAL, before_attempt=before_attempt)
     long_text = f"{TEXT} " * 40
     chunks = speech.split_text_into_chunks(long_text, Config.MAX_CHUNK_LENGTH)
     assert len(chunks) == 2
@@ -723,17 +862,21 @@ torch.manual_seed(1)
 t3 = T3(T3Config.multilingual()).eval()
 stop = t3.hp.stop_speech_token
 ends, steps = [], []
+modules = set(t3._modules)
 
-def end_where_told(_module, inputs, logits):
+def follow_the_plan(_module, inputs, logits):
     """Step 1 of an attempt is the forward pass over the whole prompt."""
     if inputs[0].shape[1] > 1:
         steps.append(0)
     steps[-1] += 1
+    end, frozen_from = ends[len(steps) - 1]
     logits = logits.clone()
-    logits[..., stop] = 1e9 if steps[-1] == ends[len(steps) - 1] else -1e9
+    logits[..., stop] = 1e9 if steps[-1] == end else -1e9
+    if frozen_from and steps[-1] > frozen_from:
+        logits[..., 4137] = 1e8
     return logits
 
-t3.speech_head.register_forward_hook(end_where_told)
+t3.speech_head.register_forward_hook(follow_the_plan)
 
 class Vocoder:
     def __init__(self):
@@ -755,11 +898,13 @@ def run(planned, retries):
     report = SpeechReport()
     with torch.no_grad():
         audio = RunawayGuard(retries, report).generate(model, dict(text="x.", language_id="he", temperature=0.3))
-    assert model.t3 is t3 and "inference" not in vars(t3)
+    assert model.t3 is t3 and not {"inference", "speech_emb"} & set(vars(t3))
+    assert set(t3._modules) == modules, "upstream's loop stored something on the shared model"
     return dict(attempts=list(steps), vocoded=vocoder.tokens, samples=audio.shape[-1],
                 regenerations=report.regenerations, unresolved=report.unresolved)
 
-print(json.dumps([run([0, 0, 40], 2), run([40], 2), run([0, 0, 0], 2)]))
+RUNS_ON, NORMAL, FREEZES = (0, 0), (40, 0), (0, 12)
+print(json.dumps([run([RUNS_ON, FREEZES, NORMAL], 2), run([NORMAL], 2), run([RUNS_ON] * 3, 2), run([FREEZES] * 3, 2)]))
 '''
 
 
@@ -780,16 +925,17 @@ def test_the_guard_reaches_the_pinned_upstream_model(tmp_path):
         capture_output=True, text=True, check=False, timeout=300,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr[-3000:]
-    runaway_twice, normal, hopeless = json.loads(done.stdout.splitlines()[-1])
+    spoken_again, normal, rambles, freezes = json.loads(done.stdout.splitlines()[-1])
     budget = round(guard.budget_seconds("x.", "he") * guard.TOKENS_PER_SECOND)
 
-    def attempt(steps):
-        # One more forward pass than tokens, unless the end token stopped it.
-        return steps + 1
-
-    assert runaway_twice["attempts"] == [attempt(budget), attempt(budget), 40]
-    assert (runaway_twice["vocoded"], runaway_twice["regenerations"]) == ([39], 2)
+    # An attempt without the end token takes one forward pass more than it gives tokens;
+    # a frozen one is stopped before that pass. The vocoder call drops no token of either.
+    frozen = 12 + guard.FROZEN_TOKENS
+    assert spoken_again["attempts"] == [budget + 1, frozen, 40]
+    assert (spoken_again["vocoded"], spoken_again["regenerations"]) == ([39], 2)
     assert normal == {**normal, "attempts": [40], "vocoded": [39], "regenerations": 0}
-    assert hopeless["attempts"] == [attempt(budget), attempt(budget), attempt(FULL_LIMIT)]
-    assert (hopeless["vocoded"], hopeless["unresolved"]) == ([budget], 1)
-    assert hopeless["samples"] == (budget - 1) * 960
+    assert rambles["attempts"] == [budget + 1, budget + 1, FULL_LIMIT - 2 * budget + 1]
+    assert (rambles["vocoded"], rambles["unresolved"]) == ([budget], 1)
+    assert rambles["samples"] == (budget - 1) * 960
+    assert freezes["attempts"] == [frozen] * 3
+    assert (freezes["vocoded"], freezes["unresolved"]) == ([12 + 1 + guard.KEPT_REPETITIONS], 1)

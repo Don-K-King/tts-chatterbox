@@ -1,15 +1,18 @@
-"""Stops speech that runs on after the end of its text, and generates it again.
+"""Stops speech that runs on after its text, and generates it again.
 
 The autoregressive model (``model.t3``) sometimes misses the end of a text: it
-drops the rest of the words or invents syllables and goes on, mostly silent,
-until upstream's fixed limit of 1000 speech tokens (40 s). The same text is
-usually fine in another attempt, so this is a matter of chance per attempt, and
+drops the rest of the words, then repeats one speech token - silence or a held
+noise - until upstream's fixed limit of 1000 speech tokens (40 s). More rarely it
+goes on with invented syllables. Both are a matter of chance per attempt, and
 cutting the surplus off would only hide that words are missing.
 
-Each attempt therefore gets a token budget made from its text. Upstream
-``generate()`` hard-codes the limit it hands to ``t3.inference()``; the guard
-gives that one call a view of the model whose ``t3`` repeats the inference.
-Voice conditioning and the vocoder run once, and only for the attempt that is kept.
+Each attempt therefore ends as soon as it is frozen on one token, at the latest at
+a token budget made from its text, and is followed by a new one. All attempts
+together get the tokens of upstream's limit, so a guarded text never takes longer
+than one runaway did. Upstream ``generate()`` hard-codes the limit it hands to
+``t3.inference()``; the guard gives that one call a view of the model whose ``t3``
+repeats the inference. Voice conditioning and the vocoder run once, and only for
+the attempt that is kept.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import logging
 import threading
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +35,8 @@ SECONDS_PER_LETTER = {
     "fr": 0.065, "he": 0.105, "hi": 0.17, "it": 0.08, "ja": 0.135, "ko": 0.12, "ms": 0.08,
     "nl": 0.07, "no": 0.065, "pl": 0.075, "pt": 0.085, "ru": 0.085, "sv": 0.085, "tr": 0.085,
 }  # fmt: skip
-# A language nobody measured: slower than every measured one.
+# A language nobody measured: slower than every measured one. A runaway ends early
+# there only when it is frozen.
 DEFAULT_SECONDS_PER_LETTER = 0.18
 # Characters that are read as whole words, whatever the language. Measured: up to
 # 0.6 s per digit (Hebrew years), 0.37 s per letter of BMW or USB, 0.26 s per kanji.
@@ -45,6 +49,21 @@ SECONDS_PER_IDEOGRAPH = 0.25
 PACE = 1.3
 LONG_PAUSE_SECONDS = 2.5
 BUDGET_PAUSE_SECONDS = 4.0
+# A voice may take this many times the budget of its text without being cut off.
+SLOW_VOICE = 2
+
+# An attempt is frozen when it sampled one token this often in a row (3 s). Normal
+# speech pauses for up to 2.5 s between two sentences and goes on (Italian). Of 156
+# attempts recorded beyond this point 46 got here, and each stayed for 5 s or more.
+FROZEN_TOKENS = 75
+# How many of the repetitions stay when no attempt got through the text: the short
+# silence any clip ends with, and something to speak when there was nothing else.
+KEPT_REPETITIONS = 10
+# The lowest temperature of every attempt after the first. A way out that is a third as
+# likely as the repeated token is dropped by upstream's min_p at 0.3 and kept at 0.6.
+# Measured on the Hebrew texts that freeze most: 43 % of the attempts froze at 0.3, 11 %
+# at 0.4, 6 % at 0.5, 1 % at 0.6. Higher gains nothing and changes the voice further.
+RETRY_TEMPERATURE = 0.6
 
 
 @dataclass
@@ -54,7 +73,7 @@ class SpeechReport:
     # Attempts thrown away or doubted, each followed by a new one.
     regenerations: int = 0
     # Chunks whose audio is still a doubted runaway: no attempt ended by itself,
-    # or only the last one, after the budget.
+    # or none within the budget.
     unresolved: int = 0
 
 
@@ -86,15 +105,69 @@ def budget_seconds(text: str, language: Optional[str]) -> float:
     return BUDGET_PAUSE_SECONDS + PACE * expected_seconds(text, language)
 
 
-class _GuardedT3:
-    """``model.t3`` for one generate() call; everything but inference() is the original."""
+class _View:
+    """Another object with some attributes replaced; the object itself stays untouched."""
 
-    def __init__(self, t3: Any, inference: Callable[..., Any]) -> None:
-        self._t3 = t3
-        self.inference = inference
+    def __init__(self, original: Any, **replaced: Any) -> None:
+        self._original = original
+        self.__dict__.update(replaced)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._t3, name)
+        return getattr(self._original, name)
+
+
+class _Frozen(Exception):
+    """Ends an inference that only repeats its last token."""
+
+
+class _TokenWatch:
+    """Stands in for ``t3.speech_emb`` in the sampling loop, which embeds every token it sampled."""
+
+    def __init__(self, t3: Any) -> None:
+        self._embed = t3.speech_emb
+        self._start = t3.hp.start_speech_token
+        self.sampled: List[int] = []
+        self.repeats = 0
+        self.tensor: Any = None
+
+    def __call__(self, tokens: Any) -> Any:
+        # The loop embeds its start token first, through the same attribute.
+        if (token := int(tokens[0, -1])) != self._start:
+            self.repeats = self.repeats + 1 if self.sampled and token == self.sampled[-1] else 1
+            self.sampled.append(token)
+            if self.repeats == FROZEN_TOKENS:
+                self.tensor = tokens
+                raise _Frozen
+        return self._embed(tokens)
+
+
+@dataclass
+class _Attempt:
+    """What one inference gave; lengths are in tokens."""
+
+    tokens: Any
+    length: int
+    ended: bool
+    frozen: bool = False
+    # Without an end: the length up to the token it repeats at last.
+    speech: int = 0
+
+
+def _attempt(t3: Any, kwargs: Dict[str, Any]) -> _Attempt:
+    """One ``t3.inference(**kwargs)`` that stops when it is frozen."""
+    watch = _TokenWatch(t3)
+    try:
+        # The class's inference() on a view: every other caller of this t3 goes on
+        # with the original, and what the loop stores on self stays here.
+        tokens = type(t3).inference(_View(t3, speech_emb=watch), **kwargs)
+    except _Frozen:
+        tokens = watch.tensor.new_tensor([watch.sampled])
+    length = int(tokens.shape[-1])
+    if int(tokens[0, -1]) == t3.hp.stop_speech_token:
+        return _Attempt(tokens, length, ended=True)
+    speech = length - watch.repeats + 1
+    frozen = watch.repeats == FROZEN_TOKENS
+    return _Attempt(tokens[:, : speech + KEPT_REPETITIONS], length, ended=False, frozen=frozen, speech=speech)
 
 
 class RunawayGuard:
@@ -125,50 +198,60 @@ class RunawayGuard:
         # be missed. generate() leaves the voice conditioning on the copy too; every
         # caller passes its audio_prompt_path and none relies on the previous voice.
         view = copy.copy(model)
-        view.t3 = _GuardedT3(t3, inference)
+        view.t3 = _View(t3, inference=inference)
         return view.generate(**generate_kwargs)
 
     def _inference(self, t3: Any, text: str, language: Optional[str], kwargs: Dict[str, Any]) -> Any:
         full_limit = kwargs["max_new_tokens"]
-        if expected_seconds(text, language) * TOKENS_PER_SECOND >= full_limit:
-            # Even normal speech fills the limit: reaching it says nothing here, and
-            # the next attempt would reach it too.
-            return t3.inference(**kwargs)
-        budget = min(round(budget_seconds(text, language) * TOKENS_PER_SECOND), full_limit)
+        budget = round(budget_seconds(text, language) * TOKENS_PER_SECOND)
         longest_normal = longest_normal_seconds(text, language) * TOKENS_PER_SECOND
+        expected = expected_seconds(text, language) * TOKENS_PER_SECOND
+        # What a new attempt must have left: enough to get through the text, or at least
+        # far into a text that is close to the limit on its own.
+        enough = max(min(expected, full_limit / 2), FROZEN_TOKENS)
 
-        ended: List[Any] = []
-        cut: List[Any] = []
+        left = full_limit
+        ended: List[_Attempt] = []
+        unfinished: List[_Attempt] = []
         attempts = self._retries + 1
-        for attempt in range(1, attempts + 1):
-            # The last attempt may take as long as upstream allows: speech that is
-            # really this slow is never cut off. Pointless once an attempt ended by itself.
-            limit = budget if attempt < attempts or ended else full_limit
-            tokens = t3.inference(**{**kwargs, "max_new_tokens": limit})
-            length = int(tokens.shape[-1])
-            if int(tokens[0, -1]) == t3.hp.stop_speech_token:
-                if length <= longest_normal:
-                    return tokens
-                ended.append(tokens)
+        for number in range(1, attempts + 1):
+            limit = min(budget, left)
+            if not ended and (number == attempts or left - budget < SLOW_VOICE * budget):
+                # Nothing is known to be wrong with this voice but that it may be slow:
+                # stopping at the budget must leave an attempt that can go far beyond it.
+                limit = left
+            attempt = _attempt(t3, {**kwargs, "max_new_tokens": limit})
+            left -= attempt.length
+            if attempt.ended:
+                if attempt.length <= longest_normal:
+                    return attempt.tokens
+                ended.append(attempt)
                 reason = "unusually long"
+            elif expected >= full_limit and attempt.length == full_limit:
+                # Even normal speech fills the limit: reaching it says nothing here.
+                return attempt.tokens
             else:
-                cut.append(tokens)
-                reason = "no end"
-            if attempt == attempts or self._stopped.is_set():
+                unfinished.append(attempt)
+                reason = "frozen" if attempt.frozen else "no end"
+            if number == attempts or left < enough or self._stopped.is_set():
                 break
+            kwargs = {**kwargs, "temperature": max(kwargs["temperature"], RETRY_TEMPERATURE)}
             self._report.regenerations += 1
             logger.warning(
                 "Runaway speech, generating again: language=%s characters=%d attempt=%d/%d seconds=%.1f reason=%s",
-                language, len(text), attempt, attempts, length / TOKENS_PER_SECOND, reason,
+                language, len(text), number, attempts, attempt.length / TOKENS_PER_SECOND, reason,
             )
 
-        kept = min(ended or cut, key=lambda tokens: int(tokens.shape[-1]))
-        kept_length = int(kept.shape[-1])
-        if not ended or kept_length > budget:
+        if ended:
+            kept = min(ended, key=lambda attempt: attempt.length)
+        else:
+            # The one that got furthest into the text; beyond its budget it only rambles.
+            kept = max(unfinished, key=lambda attempt: (min(attempt.speech, budget), -attempt.speech))
+        if not ended or kept.length > budget:
             self._report.unresolved += 1
         logger.warning(
             "Runaway speech, keeping the best attempt: language=%s characters=%d attempts=%d seconds=%.1f reason=%s",
-            language, len(text), len(ended) + len(cut), kept_length / TOKENS_PER_SECOND,
+            language, len(text), len(ended) + len(unfinished), int(kept.tokens.shape[-1]) / TOKENS_PER_SECOND,
             "unusually long" if ended else "no end",
         )
-        return kept
+        return kept.tokens

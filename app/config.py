@@ -37,7 +37,7 @@ class Config:
     MAX_TOTAL_LENGTH = int(os.getenv('MAX_TOTAL_LENGTH', 3000))
 
     # How often speech that runs on after its text is generated again (app/core/runaway_guard.py); 0: off
-    RUNAWAY_SPEECH_RETRIES = int(os.getenv('RUNAWAY_SPEECH_RETRIES', 2))
+    RUNAWAY_SPEECH_RETRIES = int(os.getenv('RUNAWAY_SPEECH_RETRIES', 3))
     
     # Voice and model settings
     VOICE_SAMPLE_PATH = os.getenv('VOICE_SAMPLE_PATH', './voice-sample.mp3')
