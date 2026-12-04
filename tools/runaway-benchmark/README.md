@@ -48,8 +48,8 @@ python3 $T run --corpus tools/runaway-benchmark/corpus-languages.json --url http
 
 `regenerations` is the answer header `X-Speech-Regenerations`: how often the service threw an attempt
 away and generated again. `null` means the service does not tell. The guard behind it
-(`app/core/runaway_guard.py`) doubts a clip by this same rule, so after a change of the guard read
-`speech_lost` too: it is the figure the guard does not know.
+(`app/core/runaway_guard.py`) doubts a clip by the rules of `runaways` and `cut_short`, so after a change
+of the guard read `speech_lost` too: it is the figure the guard does not know.
 
 ## Runaway rule
 

@@ -319,7 +319,7 @@ TEMPERATURE=0.8           # Sampling temperature (0.05-5.0)
 # Text Processing
 MAX_CHUNK_LENGTH=280      # Characters per chunk
 MAX_TOTAL_LENGTH=3000     # Total character limit
-RUNAWAY_SPEECH_RETRIES=3  # New attempts for speech that runs on after its text, 0 = off
+RUNAWAY_SPEECH_RETRIES=3  # New attempts for speech that runs on after its text or ends before it, 0 = off
 
 # Voice and Model Settings
 VOICE_SAMPLE_PATH=./voice-sample.mp3
