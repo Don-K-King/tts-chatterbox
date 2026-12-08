@@ -2,8 +2,10 @@
 # Repository gate, run by .githooks/pre-push and by CI: pytest and ruff on an export of HEAD,
 # the artefact store verified without network, then gitleaks over that export and
 # over the history. The export keeps the tests away from the checkout's ignored
-# files (the store); the store is read through ARTIFACT_STORE only, the history (the
-# default voices' commit) through SOURCE_CHECKOUT.
+# files (the store); the store is read through ARTIFACT_STORE only, the history
+# (the default voices' commit) through SOURCE_CHECKOUT - this checkout, unless the
+# caller names another one, e.g. a checkout of the full history after a
+# one-commit import.
 # The tests run in a throwaway venv of python 3.11 (both images' interpreter)
 # holding the build and CPU locks installed out of the store with their hashes,
 # so the app modules import the real torch; pytest comes from the hash lock
@@ -14,8 +16,9 @@
 # The store never leaves the build host, so a GitHub runner has none: there
 # (MODE=index) the venv takes the same hash locks from the package index (torch
 # from the PyTorch CPU index), the tests marked `store` - they read the store
-# itself - are deselected and the store verify is skipped; anywhere else a
-# missing store stops the gate.
+# itself or the history its default voices come from, which a clone
+# does not hold - are deselected and the store verify is skipped; anywhere else
+# a missing store stops the gate.
 # Never `gitleaks dir .` in the checkout - that ignores .gitignore and would read
 # the store.
 set -euo pipefail
@@ -105,7 +108,7 @@ echo "== pytest"
 SELECT=()
 if [ "$MODE" = index ]; then SELECT=(-m "not store"); fi
 # addopts of pyproject.toml ask for pytest-cov, which writes reports into the tree.
-(cd "$EXPORT" && ARTIFACT_STORE="$STORE" SOURCE_CHECKOUT="$ROOT" PYTHONDONTWRITEBYTECODE=1 \
+(cd "$EXPORT" && ARTIFACT_STORE="$STORE" SOURCE_CHECKOUT="${SOURCE_CHECKOUT:-$ROOT}" PYTHONDONTWRITEBYTECODE=1 \
   "$VENV/bin/python" -m pytest -q -rs -p no:cacheprovider \
   -o "addopts=--strict-markers --strict-config" "${SELECT[@]}" tests) | tee "$EXPORT/.pytest.out"
 unexpected="$(grep -E '^SKIPPED ' "$EXPORT/.pytest.out" | grep -vE "^SKIPPED \[[0-9]+\] [^ ]+:[0-9]+: ($ALLOWED_SKIPS)$" || true)"

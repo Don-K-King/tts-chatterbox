@@ -45,8 +45,9 @@ def test_the_gate_runs_pytest_ruff_the_store_and_both_gitleaks_scans():
     code = "\n".join(_code_lines(CHECK))
     assert 'git -C "$ROOT" archive HEAD' in code
     assert re.search(r'cd "\$EXPORT" && ARTIFACT_STORE="\$STORE" .*\n?.*"\$VENV/bin/python" -m pytest', code)
-    # The export has no .git; the default-voice case reads the history of the checkout.
-    assert re.search(r'cd "\$EXPORT" && [^\n]*SOURCE_CHECKOUT="\$ROOT"', code)
+    # The export has no .git; the default-voice case reads the history of the checkout,
+    # or of the checkout the caller names.
+    assert re.search(r'cd "\$EXPORT" && [^\n]*SOURCE_CHECKOUT="\$\{SOURCE_CHECKOUT:-\$ROOT\}"', code)
     assert 'cd "$EXPORT" && ruff check' in code
     assert re.search(r"https_proxy=http://127\.0\.0\.1:9 .*\n?.*HF_HUB_OFFLINE=1", code)
     assert 'fetch.py" verify' in code
@@ -149,7 +150,8 @@ def test_the_store_marker_is_registered_and_marks_the_store_readers():
     assert re.search(r'^  "store: ', pyproject, re.MULTILINE)
     mark = re.compile(r"(?m)^@pytest\.mark\.store$|marks=pytest\.mark\.store\b")
     marked = sorted(p.name for p in (ROOT / "tests").glob("test_*.py") if mark.search(p.read_text(encoding="utf-8")))
-    assert marked == ["test_frontend_npm_store.py", "test_python_locks.py", "test_runaway_guard.py"]
+    assert marked == ["test_default_voices_store.py", "test_frontend_npm_store.py", "test_python_locks.py",
+                      "test_runaway_guard.py"]
 
 
 def test_the_verify_is_skipped_only_in_index_mode():

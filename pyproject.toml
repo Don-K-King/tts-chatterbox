@@ -66,5 +66,5 @@ markers = [
   "memory: marks tests as memory management tests",
   "voice: marks tests as voice-related tests",
   "regression: marks tests as regression tests",
-  "store: reads the real artefact store; tools/check.sh deselects it on a CI runner, which has none",
+  "store: reads the real artefact store or the history its default voices come from; tools/check.sh deselects it on a CI runner, which has neither",
 ]

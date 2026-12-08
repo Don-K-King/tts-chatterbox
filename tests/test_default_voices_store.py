@@ -197,20 +197,33 @@ def test_the_default_voices_item_comes_from_one_commit_of_this_history():
         assert entry["git"] == {"commit": item["revision"], "path": f"assets/default-voices/{entry['path']}"}
 
 
+@pytest.mark.store
 def test_every_default_voice_restores_from_its_pinned_commit_of_this_history(tmp_path):
-    """The fill path fetch.py takes for a missing voice, run against this
-    repository's history: a pin to a commit the history no longer holds (a
-    rewritten history changes every hash) fails here, not at the next fill.
-    The tests run on a commit export without .git, so tools/check.sh names
-    the checkout through SOURCE_CHECKOUT."""
+    """The fill path fetch.py takes for a missing voice, run against the
+    history that holds the voices: a pin to a commit that history no
+    longer holds (a rewritten history changes every hash) fails here, not at
+    the next fill. A clone does not hold it, so the case is a `store` case:
+    tools/check.sh deselects it on a CI runner. The tests run on a commit
+    export without .git; tools/check.sh passes SOURCE_CHECKOUT, the checkout
+    itself unless the caller names another one (a one-commit checkout must
+    name a checkout of the full history)."""
 
     checkout = Path(os.environ.get("SOURCE_CHECKOUT") or REPO)
     if not (checkout / ".git").exists():
-        pytest.fail(f"{checkout} has no history - run the tests in a clone or set SOURCE_CHECKOUT")
+        pytest.fail(f"{checkout} has no history - name a checkout of the history that holds "
+                    "the default voices through SOURCE_CHECKOUT")
     for entry in _manifest_item()["files"]:
         target = tmp_path / entry["path"]
         fetch.restore_from_git(checkout, entry["git"], target, entry["size"], entry["sha256"])
         assert target.stat().st_size == entry["size"], entry["path"]
+
+
+def test_the_history_case_is_deselected_where_no_store_is():
+    """A CI runner has no store and its clone no full history: the gate's
+    `-m "not store"` must leave the history case out there."""
+
+    marks = getattr(test_every_default_voice_restores_from_its_pinned_commit_of_this_history, "pytestmark", [])
+    assert "store" in {mark.name for mark in marks}
 
 
 def test_no_voice_file_is_part_of_the_repository():

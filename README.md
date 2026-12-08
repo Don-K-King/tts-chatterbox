@@ -68,11 +68,15 @@ Runs pytest, ruff (`ruff.toml`) and gitleaks on an export of `HEAD` in a throwaw
 built from the build and CPU locks out of the artefact store, verifies the store offline and scans
 the history with gitleaks. A skipped test fails the gate, except the two kinds the suite has always
 had: tests that need a live server on `:4123` and tests marked slow. Prerequisites: `git`, `uv`
-(with Python 3.11), `ruff`, `gitleaks`, Node 24 with `npm`, and the store.
+(with Python 3.11), `ruff`, `gitleaks`, Node 24 with `npm`, and the store. One `store` case restores
+every default voice from its pinned commit, the way `fetch.py` fills a missing one; it needs the git
+history that holds the voices (section "Build") - the checkout's own, or the checkout named by
+`SOURCE_CHECKOUT` - and fails without it.
 
 CI (`.github/workflows/tests.yml`, on a push to `main`) runs the same script on a runner without a
 store: it installs the same hash locks from the package indexes, deselects the tests marked `store`
-(they read the store itself) and skips the store verify. Tool versions: `.github/ci-tools.txt`
+(they read the store itself, or the voices' history, which the runner's clone does not hold) and
+skips the store verify. Tool versions: `.github/ci-tools.txt`
 (ruff, uv, with hashes) and the job `env` (gitleaks with its sha256).
 
 ### Runaway speech
