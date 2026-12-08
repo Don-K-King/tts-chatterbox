@@ -9,12 +9,13 @@ Two upstreams: the repository this one was forked from, and the library the imag
 | Project | chatterbox-tts-api (Travis Van Nimwegen) |
 | Repository | https://github.com/travisvn/chatterbox-tts-api |
 | Fork point | `1fe29fe325dfac9413a4a8e99b323f8a32e2df4e` (branch `main`, committed 2025-10-16) |
+| Fork point in this history | `32d84302322121d34ea314b7b04d47d4ed45ca89`: the same commit with the author e-mail address removed, as every commit here carries none - hence another hash than upstream's |
 | Licence | GNU AGPL v3; `LICENSE` is the upstream file, unchanged since the upstream's first commit |
 
 After the fork point the upstream branch `main` gained one commit,
 `a5f466128e4baa8e4cceb3bba9b7ca9de6f7ec6b` (2025-12-23, a note in `README.md`); it is not merged
 here. The fork point is the last upstream commit in this repository's history
-(`git merge-base --is-ancestor 1fe29fe HEAD`); what changed since is the history of this
+(`git merge-base --is-ancestor 32d8430 HEAD`); what changed since is the history of this
 repository. Compare: `gh api repos/travisvn/chatterbox-tts-api/compare/<fork point>...main`.
 
 ## The library the images run

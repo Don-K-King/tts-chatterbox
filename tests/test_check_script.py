@@ -45,6 +45,8 @@ def test_the_gate_runs_pytest_ruff_the_store_and_both_gitleaks_scans():
     code = "\n".join(_code_lines(CHECK))
     assert 'git -C "$ROOT" archive HEAD' in code
     assert re.search(r'cd "\$EXPORT" && ARTIFACT_STORE="\$STORE" .*\n?.*"\$VENV/bin/python" -m pytest', code)
+    # The export has no .git; the default-voice case reads the history of the checkout.
+    assert re.search(r'cd "\$EXPORT" && [^\n]*SOURCE_CHECKOUT="\$ROOT"', code)
     assert 'cd "$EXPORT" && ruff check' in code
     assert re.search(r"https_proxy=http://127\.0\.0\.1:9 .*\n?.*HF_HUB_OFFLINE=1", code)
     assert 'fetch.py" verify' in code

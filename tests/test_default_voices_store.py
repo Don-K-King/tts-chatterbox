@@ -197,6 +197,22 @@ def test_the_default_voices_item_comes_from_one_commit_of_this_history():
         assert entry["git"] == {"commit": item["revision"], "path": f"assets/default-voices/{entry['path']}"}
 
 
+def test_every_default_voice_restores_from_its_pinned_commit_of_this_history(tmp_path):
+    """The fill path fetch.py takes for a missing voice, run against this
+    repository's history: a pin to a commit the history no longer holds (a
+    rewritten history changes every hash) fails here, not at the next fill.
+    The tests run on a commit export without .git, so tools/check.sh names
+    the checkout through SOURCE_CHECKOUT."""
+
+    checkout = Path(os.environ.get("SOURCE_CHECKOUT") or REPO)
+    if not (checkout / ".git").exists():
+        pytest.fail(f"{checkout} has no history - run the tests in a clone or set SOURCE_CHECKOUT")
+    for entry in _manifest_item()["files"]:
+        target = tmp_path / entry["path"]
+        fetch.restore_from_git(checkout, entry["git"], target, entry["size"], entry["sha256"])
+        assert target.stat().st_size == entry["size"], entry["path"]
+
+
 def test_no_voice_file_is_part_of_the_repository():
     """The tests run on an export of the commit: what is here is what git tracks."""
 
