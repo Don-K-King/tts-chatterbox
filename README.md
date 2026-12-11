@@ -58,6 +58,16 @@ below the store root (`artifact-store/`, or `ARTIFACT_STORE`); the deployment su
 other items can be fetched before that with `--item`, e.g. `fetch.py ensure --item chatterbox-v3
 --item chatterbox-src --item pkuseg-spacy-ontonotes --item chatterbox-wheels-gpu`.
 
+### Modelle lokal (Artefakt-Store, Deutsch)
+
+| Frage | Antwort |
+|---|---|
+| Wo liegen die Modelle? | Das Modell in `artifact-store/chatterbox/resembleai-chatterbox-5bb1f6ee58e5/`, das PKUSEG-Archiv in `artifact-store/chatterbox/spacy-pkuseg-v0.0.26/`, das Quellarchiv in `artifact-store/chatterbox/resemble-ai-chatterbox-src-5de7a54aa4e5/`, die Standardstimmen in `artifact-store/chatterbox/default-voices/`; Wheels und npm-Pakete unter `artifact-store/python/` und `artifact-store/npm/`. Revision, Grösse und sha256 jeder Datei stehen in `tools/artifact-store/manifest.json` |
+| Kommen sie auf GitHub? | Nie. `/artifact-store/` steht in `.gitignore` (mehrere GB); der Ordner bleibt nur in diesem lokalen Checkout |
+| Liegen sie lokal vor | Der Docker-Build des Dienstes (`tools/artifact-store/fetch.py contexts <target>`, so ruft ihn auch der Build-Daemon auf) nimmt sie direkt aus dem Ordner und lädt nichts herunter |
+| Fehlt eine Datei | Derselbe Aufruf lädt genau diese Datei einmal neu - das Modell von Hugging Face, Archive von GitHub, Wheels von PyPI/PyTorch, npm-Pakete von npmjs -, prüft Grösse und sha256 und legt sie im Ordner ab; ab dann gilt wieder die Zeile darüber. Ausnahme: die Standardstimmen haben keine öffentliche Quelle und kommen nur aus der Git-Geschichte, die sie enthält (Absatz oben). Eine vorhandene Datei mit falschem sha256 bricht den Build ab und wird nie still überschrieben |
+| Selbst prüfen | `python3 tools/artifact-store/fetch.py status` (vorhanden/fehlend), `verify` (sha256 aller Dateien), `ensure` (Fehlendes laden) |
+
 ### Tests
 
 ```bash
