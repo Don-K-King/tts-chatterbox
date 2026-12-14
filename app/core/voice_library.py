@@ -107,7 +107,7 @@ class VoiceLibrary:
 
         try:
             waveform, sample_rate = ta.load(str(source_path))
-            ta.save(str(wav_path), waveform, sample_rate, format="wav")
+            ta.save(str(wav_path), waveform, sample_rate, format="wav", encoding="PCM_S", bits_per_sample=16)
         except Exception as exc:  # pragma: no cover - conversion is best-effort
             logger.error("Failed to convert %s to WAV: %s", source_path, exc)
             raise ValueError(f"Failed to convert voice sample to WAV: {exc}") from exc

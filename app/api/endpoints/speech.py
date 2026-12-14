@@ -102,7 +102,7 @@ async def ensure_wav_voice_sample(path: str) -> str:
 
     def _convert_to_wav() -> str:
         waveform, sample_rate = ta.load(path)
-        ta.save(wav_path, waveform, sample_rate, format="wav")
+        ta.save(wav_path, waveform, sample_rate, format="wav", encoding="PCM_S", bits_per_sample=16)
         return wav_path
 
     try:
@@ -633,7 +633,9 @@ async def generate_speech_internal(
             else:
                 final_audio_cpu = final_audio
 
-            ta.save(buffer, final_audio_cpu, model.sr, format="wav")
+            # 16-bit PCM named explicitly: without ffmpeg torchaudio falls back to
+            # soundfile, which writes a float tensor as IEEE-float WAV (format 3).
+            ta.save(buffer, final_audio_cpu, model.sr, format="wav", encoding="PCM_S", bits_per_sample=16)
             buffer.seek(0)
             audio_bytes = buffer.getvalue()
             # A doubted runaway is not cached: asking again is a new attempt.
